@@ -14,7 +14,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Date } from "./date";
+import { DatePicker } from "./date";
 import { TRANSACTION_CSV_COLUMNS } from "@/utils/csvUtils";
 import { formatDateForInput } from "@/utils/date-utils";
 import type { CsvExportColumn } from "@/utils/csvUtils";
@@ -67,10 +67,10 @@ export default function CsvExportToolbar({
   const [selectedColumns, setSelectedColumns] = useState<Set<string>>(
     () => new Set(TRANSACTION_CSV_COLUMNS.map((c) => c.key)),
   );
-  const [fromDate, setFromDate] = useState<Date | undefined>(
+  const [fromDate, setFromDate] = useState<globalThis.Date | undefined>(
     () => new Date(defaultFromDate),
   );
-  const [toDate, setToDate] = useState<Date | undefined>(
+  const [toDate, setToDate] = useState<globalThis.Date | undefined>(
     () => new Date(defaultToDate),
   );
 
@@ -129,7 +129,7 @@ export default function CsvExportToolbar({
   }, []);
 
   const handleFromDateChange = useCallback(
-    (date: Date | undefined) => {
+    (date: globalThis.Date | undefined) => {
       setFromDate(date);
       if (date && !isNaN(date.getTime()) && toDate && !isNaN(toDate.getTime())) {
         onPreviewRequest({
@@ -142,7 +142,7 @@ export default function CsvExportToolbar({
   );
 
   const handleToDateChange = useCallback(
-    (date: Date | undefined) => {
+    (date: globalThis.Date | undefined) => {
       setToDate(date);
       if (fromDate && !isNaN(fromDate.getTime()) && date && !isNaN(date.getTime())) {
         onPreviewRequest({
@@ -207,7 +207,7 @@ export default function CsvExportToolbar({
               Date Range
             </legend>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <Date
+              <DatePicker
                 date={fromDate}
                 onDateChange={handleFromDateChange}
                 placeholder="From date"
@@ -215,7 +215,7 @@ export default function CsvExportToolbar({
               <span className="text-center text-sm text-gray-500 sm:px-1">
                 to
               </span>
-              <Date
+              <DatePicker
                 date={toDate}
                 onDateChange={handleToDateChange}
                 placeholder="To date"
