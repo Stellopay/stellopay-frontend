@@ -34,6 +34,20 @@ const PUBLIC_ROUTES = [
 ];
 
 /**
+ * Exact paths that are public for signed-out visitors: the marketing landing
+ * page and the metadata/PWA files crawlers and browsers fetch without a
+ * session. Matched exactly so "/" does not make every route public.
+ */
+const PUBLIC_EXACT_PATHS = new Set([
+  "/",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/opengraph-image",
+  "/manifest.json",
+  "/sw.js",
+]);
+
+/**
  * Name of the session cookie.
  * Uses the next-auth default when available; falls back to a custom cookie
  * so the middleware remains compatible with both next-auth and custom auth.
@@ -122,7 +136,10 @@ export function middleware(request: NextRequest) {
   };
 
   // Allow public routes and static assets through immediately.
-  if (PUBLIC_ROUTES.some((route) => pathname.startsWith(route))) {
+  if (
+    PUBLIC_EXACT_PATHS.has(pathname) ||
+    PUBLIC_ROUTES.some((route) => pathname.startsWith(route))
+  ) {
     return nextResponse();
   }
 
