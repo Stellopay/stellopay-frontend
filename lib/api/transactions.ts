@@ -566,6 +566,8 @@ export interface AccountBalance {
   isAuthorized: boolean | null;
   buyingLiabilities: string;
   sellingLiabilities: string;
+}
+
 /**
  * Fetch a single transaction by its opaque identifier.
  *

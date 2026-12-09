@@ -108,6 +108,7 @@ const WalletProviderContent: React.FC<WalletProviderProps> = ({
   providerCapabilities = {},
 }) => {
   const { confirmNavigation } = useDirtyGuardContext();
+  const confirmDiscard = confirmNavigation;
   const [address, setAddress] = useState<string | null>(initialAddress);
   const [network, setNetworkState] = useState<Network>(
     initialNetwork ?? DEFAULT_NETWORK,
@@ -365,7 +366,6 @@ const WalletProviderContent: React.FC<WalletProviderProps> = ({
     setAddress(null);
     setFreighterStatus("idle");
     setFreighterError(null);
-  }, [confirmDiscard]);
     recordAuditEvent({
       type: "wallet_disconnected",
       summary: previousAddress
@@ -434,17 +434,6 @@ const WalletProviderContent: React.FC<WalletProviderProps> = ({
       return false;
     }
   }, [confirmDiscard]);
-    if (!confirmNavigation()) return;
-    setAddress(next.address.trim());
-    if (next.network) {
-      applyNetwork(next.network);
-    }
-  }, [applyNetwork, confirmNavigation]);
-
-  const disconnect = useCallback(() => {
-    if (!confirmNavigation()) return;
-    setAddress(null);
-  }, [confirmNavigation]);
 
   // ── Freighter change watcher ─────────────────────────────────────────────
   //

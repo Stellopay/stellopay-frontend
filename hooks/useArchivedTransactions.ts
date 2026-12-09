@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { safeStorage } from "utils/safeStorage";
+import { safeStorage } from "@/utils/safeStorage";
 
 const ARCHIVED_STORAGE_PREFIX = "stellopay_archived_transactions";
 

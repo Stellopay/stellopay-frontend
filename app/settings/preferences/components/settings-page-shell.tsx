@@ -103,6 +103,8 @@ function buildSections(
       label: "Approvals",
       description: "Per-asset thresholds for payment review.",
       badge: "Payments",
+    },
+    {
       value: "audit",
       label: "Audit Log",
       description: "Security and account activity history.",
@@ -365,6 +367,8 @@ export default function SettingsPageShell({
           <ApprovalThresholdsSection
             highlightedSearchLabel={highlightedSearchLabel}
           />
+        </TabsContent>
+
         <TabsContent value="audit" className="mt-0">
           <AuditLogTab highlightedSearchLabel={highlightedSearchLabel} />
         </TabsContent>

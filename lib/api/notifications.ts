@@ -47,9 +47,6 @@ export const NOTIFICATIONS_SOURCE_UNAVAILABLE_MESSAGE =
   "Notification delivery isn't connected yet, so there's nothing to show here.";
 const PLACEHOLDER_LATENCY_MS = 150;
 
-/** Thrown when no notification source has been configured for this build. */
-export class NotificationsSourceUnavailableError extends Error {
-  readonly code = "NOTIFICATIONS_SOURCE_UNAVAILABLE" as const;
 const DEMO_NOTIFICATIONS: NotificationItem[] = [
   {
     id: "notification-payment-received",
@@ -78,9 +75,16 @@ const DEMO_NOTIFICATIONS: NotificationItem[] = [
   },
 ];
 
+/** Thrown when no notification source has been configured for this build. */
+export class NotificationsSourceUnavailableError extends Error {
+  readonly code = "NOTIFICATIONS_SOURCE_UNAVAILABLE" as const;
+
   constructor(message: string = NOTIFICATIONS_SOURCE_UNAVAILABLE_MESSAGE) {
     super(message);
     this.name = "NotificationsSourceUnavailableError";
+  }
+}
+
 function getApiBaseUrl(): string | null {
   const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!configured) return null;
@@ -138,6 +142,8 @@ export function isNotificationsSourceUnavailable(
   error: unknown,
 ): error is NotificationsSourceUnavailableError {
   return error instanceof NotificationsSourceUnavailableError;
+}
+
 function collectionPayload(json: unknown): unknown {
   if (Array.isArray(json)) return json;
   if (json && typeof json === "object") {
@@ -159,18 +165,22 @@ function singlePayload(json: unknown): unknown {
 
 /**
  * Loads the current user's notifications.
- * Fetch the notification list for the active account.
  *
  * Always rejects until a backend exists — see the file overview.
- * The response is parsed with the shared notification schema, so malformed
- * payloads fail before they can poison the store. `signal` is forwarded to
- * `fetch` and also cancels the placeholder delay while no backend is
- * configured.
  */
 export const fetchNotifications: NotificationFetcher = async (signal) => {
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   throw new NotificationsSourceUnavailableError();
 };
+
+/**
+ * Fetch the notification list for the active account.
+ *
+ * The response is parsed with the shared notification schema, so malformed
+ * payloads fail before they can poison the store. `signal` is forwarded to
+ * `fetch` and also cancels the placeholder delay while no backend is
+ * configured.
+ */
 export async function getNotifications(
   signal?: AbortSignal,
 ): Promise<NotificationItem[]> {
