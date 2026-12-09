@@ -247,14 +247,20 @@ export const NavLink = () => {
       link: "Recipients",
       icon: (color: string) => <Users className="h-5 w-5" style={{ color }} />,
       route: "/recipients",
+    },
+    {
       link: "Notifications",
       icon: (color: string) => (
         <Bell color={color} size={20} strokeWidth={1.75} aria-hidden="true" />
       ),
       route: "/notifications",
+    },
+    {
       link: "Approvals",
       icon: (color: string) => <ClipboardCheck color={color} size={20} />,
       route: "/approvals",
+    },
+    {
       link: "Requests",
       icon: (color: string) => (
         <svg
@@ -281,6 +287,8 @@ export const NavLink = () => {
         </svg>
       ),
       route: "/requests",
+    },
+    {
       link: "Reports",
       icon: (color: string) => <ReportIcon color={color} />,
       route: "/reports",
