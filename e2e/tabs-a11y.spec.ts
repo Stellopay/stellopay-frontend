@@ -11,9 +11,13 @@ import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 test.describe("Tabs — roving-tabindex keyboard navigation", () => {
-  test.beforeEach(async ({ page }) => {
-    // Navigate to the settings page which uses the Tabs component
-    await page.goto("/");
+  test.beforeEach(async ({ page, context, baseURL }) => {
+    // The settings page uses the Tabs component and is behind the session
+    // check in middleware.ts, so sign in with the session cookie it accepts.
+    await context.addCookies([
+      { name: "stellopay:session", value: "e2e", url: baseURL ?? "http://127.0.0.1:3000" },
+    ]);
+    await page.goto("/settings/preferences");
     // Wait for the tabs to be fully rendered
     await page.waitForSelector('[data-slot="tabs"]');
   });

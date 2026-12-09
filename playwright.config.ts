@@ -11,6 +11,9 @@ export default defineConfig({
   // routinely needs more than the previous 60s budget.
   timeout: 180_000,
   retries: isCI ? 2 : 0,
+  // "list" prints one line per test so CI logs show progress; the HTML report
+  // feeds the workflow's playwright-report/ artifact upload on failure.
+  reporter: isCI ? [["list"], ["html", { open: "never" }]] : "list",
   // Keep workers:1 so independent tests don't race on the single dev server.
   fullyParallel: false,
   workers: 1,
