@@ -37,9 +37,11 @@ import {
 } from "@/lib/stellar/freighter";
 import { recordAuditEvent } from "@/lib/audit-log";
 import { truncateStellarAddress } from "@/utils/stellarAddress";
+import {
   DirtyGuardProvider,
-  useDirtyGuard,
+  useDirtyGuard as useDirtyGuardContext,
 } from "@/context/dirty-guard-context";
+import { useDirtyGuard as useDirtyGuardHook } from "@/hooks/useDirtyGuard";
 
 export const SUPPORTED_NETWORKS: Network[] = [
   { id: "stellar", name: "Stellar" },
@@ -105,7 +107,7 @@ const WalletProviderContent: React.FC<WalletProviderProps> = ({
   subscribeToAccountChanges,
   providerCapabilities = {},
 }) => {
-  const { confirmNavigation } = useDirtyGuard();
+  const { confirmNavigation } = useDirtyGuardContext();
   const [address, setAddress] = useState<string | null>(initialAddress);
   const [network, setNetworkState] = useState<Network>(
     initialNetwork ?? DEFAULT_NETWORK,
@@ -525,6 +527,25 @@ export const WalletProvider: React.FC<WalletProviderProps> = (props) => (
     <WalletProviderContent {...props} />
   </DirtyGuardProvider>
 );
+
+// Backward-compatible dirty-guard API for consumers that still import it
+// from this module (components/common/app-layout.tsx, nav-link.tsx). The
+// guard itself now lives in context/dirty-guard-context.tsx.
+export function useDirtyGuard() {
+  const ctx = useDirtyGuardContext();
+  return {
+    isDirty: () => ctx.isDirty,
+    confirmDiscard: ctx.confirmNavigation,
+    confirmNavigation: ctx.confirmNavigation,
+    registerDirtySource: ctx.registerDirtySource,
+  };
+}
+
+// Register a form's dirty state with the shared guard (used by
+// app/payments/new/page.tsx).
+export function useDirtyForm(isDirty: boolean): void {
+  useDirtyGuardHook(isDirty);
+}
 
 // Read the wallet context. Throws a clear error when called outside of a
 // WalletProvider, which is the contract the issue calls out explicitly.

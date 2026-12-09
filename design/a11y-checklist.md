@@ -709,7 +709,6 @@ The landing page previously featured several sections with misaligned heading le
 | `components/landing/get-started-cta.tsx` | Consolidated adjacent headings into a single unified `h2` |
 | `components/common/footer.tsx` | Refactored footer links/columns to use bold paragraphs, ensuring the document content outline remains completely uncluttered and precise |
 | `components/landing/landing-page.test.tsx` | New test file auditing the single-H1, sequential level progression, and presence of all major H2 landmarks |
-=======
 The search, notification, and settings controls are icon-only, so each has a
 unique accessible name: `Search dashboard`, `View notifications`, and `Open
 dashboard settings`. Their Lucide SVGs are `aria-hidden` because the button
