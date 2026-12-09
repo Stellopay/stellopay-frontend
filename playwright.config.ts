@@ -2,6 +2,26 @@ import { defineConfig, devices } from "@playwright/test";
 
 // Retry twice in CI to absorb transient flakes; run clean locally.
 const isCI = !!process.env.CI;
+const baseURL = process.env.BASE_URL ?? "http://127.0.0.1:3000";
+
+// Most app routes sit behind the session check in middleware.ts. Start every
+// test with the demo session cookie it accepts; a spec that needs a signed-out
+// visitor can opt out with test.use({ storageState: { cookies: [], origins: [] } }).
+const demoSessionState = {
+  cookies: [
+    {
+      name: "stellopay:session",
+      value: "e2e",
+      domain: new URL(baseURL).hostname,
+      path: "/",
+      expires: -1,
+      httpOnly: false,
+      secure: false,
+      sameSite: "Lax" as const,
+    },
+  ],
+  origins: [],
+};
 
 export default defineConfig({
   testDir: ".",
@@ -18,7 +38,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   use: {
-    baseURL: process.env.BASE_URL ?? "http://127.0.0.1:3000",
+    baseURL,
+    storageState: demoSessionState,
     trace: "retain-on-failure",
   },
 
