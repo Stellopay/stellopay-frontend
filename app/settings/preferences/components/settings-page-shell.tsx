@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Bell, FileText, Shield, UserRound, Users, Wallet } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, FileText, Shield, UserRound, Wallet } from "lucide-react";
+import { Bell, FileText, Shield, UserRound, Users, Wallet } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import SettingsHeader, {
   SettingsHeaderSection,
