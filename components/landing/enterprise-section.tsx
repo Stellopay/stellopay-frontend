@@ -26,12 +26,12 @@ const enterpriseSolutionCardData: IEnterpriseSolutionCardData[] = [
   {
     value: "2.5M+",
     label: "Transactions",
-    className: "text-[#83A7FF] print:text-black",
+    className: "text-[#3B5BDB] dark:text-[#83A7FF] print:text-black",
   },
   {
     value: "150+",
     label: "Countries",
-    className: "text-[#C4F49F] print:text-black",
+    className: "text-[#3F7D20] dark:text-[#C4F49F] print:text-black",
   },
   {
     value: "99.9%",
@@ -41,7 +41,7 @@ const enterpriseSolutionCardData: IEnterpriseSolutionCardData[] = [
   {
     value: "24/7",
     label: "Support",
-    className: "text-[#83A7FF] print:text-black",
+    className: "text-[#3B5BDB] dark:text-[#83A7FF] print:text-black",
   },
 ];
 

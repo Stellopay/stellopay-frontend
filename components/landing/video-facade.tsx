@@ -132,12 +132,13 @@ export function VideoFacade({
               </div>
             </div>
 
-            {/* "Click to play" label */}
+            {/* Visible "Play" label: kept as the start of the button's
+                accessible name ("Play <title>") to satisfy label-in-name. */}
             <span
               className="absolute bottom-4 left-1/2 -translate-x-1/2 text-white text-sm font-medium bg-black/50 px-3 py-1 rounded-full opacity-80 group-hover:opacity-100 transition-opacity"
               aria-hidden="true"
             >
-              Click to play
+              Play
             </span>
           </button>
         ) : (

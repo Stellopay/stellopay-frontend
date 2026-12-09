@@ -260,7 +260,7 @@ export default function LandingPage() {
               <span className="h-1.5 w-1.5 rounded-full bg-violet-500 animate-pulse" />
               Illustrative Demo Data
             </span>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">
               Stats shown below are for demonstration and testing purposes.
             </p>
           </div>

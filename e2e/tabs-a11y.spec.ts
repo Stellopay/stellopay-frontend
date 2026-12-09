@@ -141,9 +141,12 @@ test.describe("Tabs — roving-tabindex keyboard navigation", () => {
       await expect(secondPanel).toBeVisible();
       await expect(secondPanel).not.toHaveAttribute("aria-hidden", "true");
 
-      // The first tabpanel should be hidden
+      // The first tabpanel should be hidden from everyone. Radix marks
+      // inactive panels with the `hidden` attribute, which also removes them
+      // from the accessibility tree, rather than aria-hidden="true".
       const firstPanel = page.locator('[data-slot="tabs-content"]').first();
-      await expect(firstPanel).toHaveAttribute("aria-hidden", "true");
+      await expect(firstPanel).toBeHidden();
+      await expect(firstPanel).toHaveAttribute("hidden", "");
     }
   });
 
