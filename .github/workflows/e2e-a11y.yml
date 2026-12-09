@@ -13,7 +13,7 @@ permissions:
 jobs:
   a11y-pr:
     name: Accessibility (PR gate)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.64 --with-deps has no package list for 26.04
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +41,7 @@ jobs:
 
   e2e-nightly:
     name: Full E2E matrix (nightly)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # Playwright 1.64 --with-deps has no package list for 26.04
     steps:
       - uses: actions/checkout@v4
 
