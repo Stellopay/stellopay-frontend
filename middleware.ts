@@ -28,6 +28,7 @@ const PUBLIC_ROUTES = [
   "/verify-email",
   "/help",
   "/offline",
+  "/pay",
   "/_next",
   "/api",
   "/favicon.ico",
