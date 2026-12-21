@@ -59,7 +59,9 @@ test.describe("route smoke", () => {
       await expect(page.locator("body")).toBeVisible();
       // Let hydration finish so client errors surface before asserting.
       await page.waitForLoadState("networkidle");
-      await expect(page.locator("nextjs-portal")).toHaveCount(0);
+      // The nextjs-portal host is always mounted in dev. The error
+      // overlay itself is the dialog rendered inside it.
+      await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
       expect(pageErrors).toEqual([]);
     });
   }
@@ -76,7 +78,7 @@ test.describe("route smoke", () => {
     ).not.toBeNull();
     expect(response?.status()).toBe(404);
     await page.waitForLoadState("networkidle");
-    await expect(page.locator("nextjs-portal")).toHaveCount(0);
+    await expect(page.locator("[data-nextjs-dialog]")).toHaveCount(0);
     expect(pageErrors).toEqual([]);
   });
 });
