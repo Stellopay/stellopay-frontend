@@ -7,13 +7,20 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 
 import { WalletProvider } from "@/context/wallet-context";
 import type { WalletCapabilities } from "@/types/wallet";
 import type { AccountAssetBalance } from "@/lib/api/payments";
+import { getAccount } from "@/lib/stellar/horizon";
+import { FreighterUserRejectedError } from "@/lib/stellar/freighter";
 import NewPaymentPage, { type NewPaymentPageProps } from "./page";
+
+vi.mock("@/lib/stellar/horizon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/stellar/horizon")>()),
+  getAccount: vi.fn(),
+}));
 
 const CONNECTED_SENDER =
   "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
@@ -63,9 +70,15 @@ function renderWizard(
   );
 }
 
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_PAYMENTS_MOCK", "true");
+  vi.mocked(getAccount).mockReset();
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("NewPaymentPage (/payments/new) — 4-step wizard", () => {
@@ -362,6 +375,186 @@ describe("NewPaymentPage (/payments/new) — 4-step wizard", () => {
       await screen.findByText(/Payment Sent Successfully/i),
     ).toBeInTheDocument();
     expect(submitSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the real transaction hash and ledger on the result step", async () => {
+    const user = userEvent.setup();
+    const submitSpy = vi.fn().mockResolvedValueOnce({
+      id: "pay-abc123def456",
+      txHash: "abc123def4567890abcdef1234567890abcdef1234567890abcdef1234567890",
+      ledger: 5123456,
+      recipient: VALID_RECIPIENT,
+      senderAddress: CONNECTED_SENDER,
+      assetCode: "XLM",
+      amount: "2",
+      feeXlm: "0.00001",
+      networkId: "testnet",
+      createdAt: new Date().toISOString(),
+      status: "Completed",
+    });
+
+    renderWizard({ onSubmitPayment: submitSpy });
+
+    await user.click(
+      screen.getByRole("button", { name: /Acme Design Studio/i }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Continue to Amount/i }),
+    );
+    await user.type(await screen.findByLabelText(/Amount \(USDC\)/i), "2");
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /Sign & Send Payment/i }),
+    );
+
+    expect(await screen.findByText(/Payment Sent Successfully/i)).toBeInTheDocument();
+    expect(screen.getByTestId("payment-result-tx-hash")).toHaveTextContent(
+      "abc123def4567890abcdef1234567890abcdef1234567890abcdef1234567890",
+    );
+    expect(screen.getByTestId("payment-result-ledger")).toHaveTextContent(
+      "5123456",
+    );
+  });
+
+  it("surfaces Freighter signing rejection as a cancellable state, not an error", async () => {
+    const user = userEvent.setup();
+    const submitSpy = vi
+      .fn()
+      .mockRejectedValueOnce(new FreighterUserRejectedError())
+      .mockResolvedValueOnce({
+        id: "pay-750000",
+        txHash: "TXN-USDC-750000",
+        recipient: VALID_RECIPIENT,
+        senderAddress: CONNECTED_SENDER,
+        assetCode: "USDC",
+        amount: "75",
+        feeXlm: "0.00001",
+        networkId: "stellar",
+        createdAt: new Date().toISOString(),
+        status: "Completed",
+      });
+
+    renderWizard({ onSubmitPayment: submitSpy });
+
+    await user.click(
+      screen.getByRole("button", { name: /Acme Design Studio/i }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Continue to Amount/i }),
+    );
+    await user.type(await screen.findByLabelText(/Amount \(USDC\)/i), "75");
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /Sign & Send Payment/i }),
+    );
+
+    const cancelled = await screen.findByTestId("signing-cancelled-notice");
+    expect(cancelled).toHaveTextContent(/signature request cancelled/i);
+    expect(screen.queryByText("Payment Failed")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Dismiss/i }));
+    expect(
+      screen.queryByTestId("signing-cancelled-notice"),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: /Sign & Send Payment/i }),
+    );
+    expect(
+      await screen.findByText(/Payment Sent Successfully/i),
+    ).toBeInTheDocument();
+    expect(submitSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads real balances from Horizon when mock mode is disabled", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PAYMENTS_MOCK", "false");
+    vi.mocked(getAccount).mockResolvedValueOnce({
+      id: CONNECTED_SENDER,
+      accountId: CONNECTED_SENDER,
+      sequence: "42",
+      subentryCount: 0,
+      balances: [
+        {
+          assetCode: "XLM",
+          assetType: "native",
+          assetIssuer: null,
+          balance: "25.0000000",
+          limit: null,
+          isAuthorized: null,
+          buyingLiabilities: "0",
+          sellingLiabilities: "0",
+        },
+        {
+          assetCode: "USDC",
+          assetType: "credit_alphanum4",
+          assetIssuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+          balance: "77.5000000",
+          limit: "922337203685.4775807",
+          isAuthorized: true,
+          buyingLiabilities: "0",
+          sellingLiabilities: "0",
+        },
+      ],
+      trustlines: [
+        {
+          assetCode: "USDC",
+          assetType: "credit_alphanum4",
+          assetIssuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+          balance: "77.5000000",
+          limit: "922337203685.4775807",
+          isAuthorized: true,
+          buyingLiabilities: "0",
+          sellingLiabilities: "0",
+        },
+      ],
+      nativeBalance: "25.0000000",
+      nativeSellingLiabilities: "0",
+      spendableBalance: "24.0000000",
+    });
+
+    const user = userEvent.setup();
+    render(
+      <WalletProvider
+        initialAddress={CONNECTED_SENDER}
+        providerCapabilities={{
+          canSignTransaction: true,
+          canSignMessage: true,
+          canSwitchNetwork: true,
+        }}
+      >
+        <NewPaymentPage />
+      </WalletProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getAccount).toHaveBeenCalledWith(
+        CONNECTED_SENDER,
+        expect.objectContaining({ id: "stellar" }),
+        expect.any(AbortSignal),
+      );
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: /Acme Design Studio/i }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Continue to Amount/i }),
+    );
+
+    await screen.findByText(/Step 2: Asset & Amount/i);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("option", { name: /USDC — USD Coin/i }),
+      ).toBeInTheDocument();
+    });
+    await user.selectOptions(screen.getByLabelText(/Asset/i), "USDC");
+
+    expect(
+      await screen.findByLabelText(/Amount \(USDC\)/i),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("selected-asset-balance")).toHaveTextContent(
+      "77.5000000 USDC",
+    );
   });
 
   it("guards unsaved changes when navigating away while form is dirty", async () => {
