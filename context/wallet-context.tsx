@@ -448,6 +448,12 @@ export function useWallet(): WalletContextValue {
   return ctx;
 }
 
+// Optional variant for components that can render outside a WalletProvider
+// (e.g. isolated unit tests and embedded surfaces).
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
+}
+
 // Read the shared dirty-state guard. Throws when used outside of the
 // WalletProvider, same contract as useWallet.
 export function useDirtyGuard(): DirtyGuardContextValue {
