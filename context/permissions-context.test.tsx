@@ -1,13 +1,35 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Can,
   PermissionsProvider,
   usePermission,
 } from "./permissions-context";
 import { PERMISSIONS } from "@/lib/permissions";
+import type { OnChainRoleResult } from "@/lib/soroban/rbac";
 import { Button } from "@/components/ui/button";
+
+const rbacMocks = vi.hoisted(() => ({
+  loadCachedOnChainRole: vi.fn(),
+  getCachedRbacRole: vi.fn(),
+}));
+
+vi.mock("@/lib/soroban/rbac", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/soroban/rbac")>();
+  return {
+    ...actual,
+    loadCachedOnChainRole: rbacMocks.loadCachedOnChainRole,
+    getCachedRbacRole: rbacMocks.getCachedRbacRole,
+  };
+});
 
 function HookInspector() {
   const { role, setRole, can, getActionState } = usePermission();
@@ -31,6 +53,12 @@ function HookInspector() {
 }
 
 describe("PermissionsContext and usePermission()", () => {
+  beforeEach(() => {
+    rbacMocks.loadCachedOnChainRole.mockReset();
+    rbacMocks.getCachedRbacRole.mockReset();
+    rbacMocks.getCachedRbacRole.mockReturnValue(null);
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -55,6 +83,145 @@ describe("PermissionsContext and usePermission()", () => {
     fireEvent.click(screen.getByRole("button", { name: "Switch to Admin" }));
     expect(screen.getByTestId("current-role")).toHaveTextContent("Admin");
     expect(screen.getByTestId("can-invite")).toHaveTextContent("true");
+  });
+
+  it("falls back to the local role only when no RBAC contract is configured", () => {
+    render(
+      <PermissionsProvider
+        initialRole="Finance"
+        rbacContractId={null}
+        address="GTESTADDRESS"
+      >
+        <HookInspector />
+      </PermissionsProvider>,
+    );
+
+    expect(screen.getByTestId("current-role")).toHaveTextContent("Finance");
+    expect(rbacMocks.loadCachedOnChainRole).not.toHaveBeenCalled();
+  });
+
+  it("loads the role from chain and keeps <Can mode='disable'> disabled while loading", async () => {
+    let resolveRole!: (value: OnChainRoleResult) => void;
+    rbacMocks.loadCachedOnChainRole.mockImplementation(
+      () =>
+        new Promise<OnChainRoleResult>((resolve) => {
+          resolveRole = resolve;
+        }),
+    );
+
+    render(
+      <PermissionsProvider
+        initialRole="Owner"
+        rbacContractId="CTESTRBAC"
+        address="GTESTADDRESS"
+        networkId="testnet"
+      >
+        <HookInspector />
+        <Can permission={PERMISSIONS.TEAM_INVITE} mode="disable">
+          <Button>Invite member</Button>
+        </Can>
+      </PermissionsProvider>,
+    );
+
+    // Never momentarily enabled while unresolved (even though initialRole=Owner).
+    expect(screen.getByTestId("current-role")).toHaveTextContent("Viewer");
+    expect(screen.getByRole("button", { name: "Invite member" })).toBeDisabled();
+    expect(screen.getByTestId("permission-denied-reason")).toHaveTextContent(
+      /loading your role from the on-chain rbac contract/i,
+    );
+
+    await act(async () => {
+      resolveRole({
+        role: "Admin",
+        contractRoles: ["Admin"],
+        owner: "GOWNERADDRESS",
+        isOwner: false,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("current-role")).toHaveTextContent("Admin");
+      expect(
+        screen.getByRole("button", { name: "Invite member" }),
+      ).toBeEnabled();
+    });
+    expect(rbacMocks.loadCachedOnChainRole).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: "GTESTADDRESS",
+        networkId: "testnet",
+        contractId: "CTESTRBAC",
+      }),
+    );
+  });
+
+  it("refetches the on-chain role when wallet or network changes", async () => {
+    rbacMocks.loadCachedOnChainRole.mockResolvedValue({
+      role: "Admin",
+      contractRoles: ["Admin"],
+      owner: "GOWNERADDRESS",
+      isOwner: false,
+    });
+
+    const { rerender } = render(
+      <PermissionsProvider
+        rbacContractId="CTESTRBAC"
+        address="GADDRESSONE"
+        networkId="testnet"
+      >
+        <HookInspector />
+      </PermissionsProvider>,
+    );
+
+    await waitFor(() =>
+      expect(rbacMocks.loadCachedOnChainRole).toHaveBeenCalledTimes(1),
+    );
+
+    rerender(
+      <PermissionsProvider
+        rbacContractId="CTESTRBAC"
+        address="GADDRESSTWO"
+        networkId="testnet"
+      >
+        <HookInspector />
+      </PermissionsProvider>,
+    );
+    await waitFor(() =>
+      expect(rbacMocks.loadCachedOnChainRole).toHaveBeenCalledTimes(2),
+    );
+
+    rerender(
+      <PermissionsProvider
+        rbacContractId="CTESTRBAC"
+        address="GADDRESSTWO"
+        networkId="futurenet"
+      >
+        <HookInspector />
+      </PermissionsProvider>,
+    );
+    await waitFor(() =>
+      expect(rbacMocks.loadCachedOnChainRole).toHaveBeenCalledTimes(3),
+    );
+  });
+
+  it("denies permissions with a connect-wallet reason when RBAC is configured but no wallet is connected", () => {
+    render(
+      <PermissionsProvider
+        initialRole="Owner"
+        rbacContractId="CTESTRBAC"
+        address={null}
+        networkId="testnet"
+      >
+        <Can permission={PERMISSIONS.TEAM_INVITE} mode="disable">
+          <Button>Invite member</Button>
+        </Can>
+      </PermissionsProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Invite member" })).toBeDisabled();
+    expect(screen.getByTestId("permission-denied-reason")).toHaveTextContent(
+      /connect a wallet/i,
+    );
+    expect(rbacMocks.loadCachedOnChainRole).not.toHaveBeenCalled();
   });
 });
 
