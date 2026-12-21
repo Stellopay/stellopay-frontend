@@ -548,6 +548,13 @@ export function useWallet(): WalletContextValue {
   return ctx;
 }
 
+// Optional wallet context read for components that are also rendered standalone
+// (e.g. settings panels in unit tests) and should degrade gracefully when no
+// WalletProvider is mounted.
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
+}
+
 // Truncate a Stellar address for display: GABC...F123. Kept here so every
 // consumer formats it the same way without sprinkling slicing logic across
 // the tree.
