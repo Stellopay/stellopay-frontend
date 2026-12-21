@@ -310,7 +310,7 @@ export const NavLink = () => {
   return (
     <nav className="w-full">
       <ul className="space-y-1 flex items-center flex-col w-full px-2">
-        {NAV_LINKS.map((link) => {
+        {links.map((link) => {
           const isActive = isLinkActive(link.route, pathname);
 
           let iconColor = "";
