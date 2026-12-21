@@ -198,7 +198,7 @@ export function validateBatchData(
     } else {
       const parsed = batchRowSchema.safeParse(rowData);
       if (!parsed.success) {
-        parsed.error.errors.forEach((err) => {
+        parsed.error.issues.forEach((err) => {
           errors.push(err.message);
         });
       }

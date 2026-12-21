@@ -14,6 +14,7 @@ import { WalletProvider } from "@/context/wallet-context";
 import type { WalletCapabilities } from "@/types/wallet";
 import type { AccountAssetBalance } from "@/lib/api/payments";
 import NewPaymentPage, { type NewPaymentPageProps } from "./page";
+import * as recipientCheck from "@/lib/stellar/recipient-check";
 
 const CONNECTED_SENDER =
   "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
@@ -408,5 +409,83 @@ describe("NewPaymentPage (/payments/new) — 4-step wizard", () => {
 
     const step3Results = await axe(container);
     expect(step3Results.violations).toHaveLength(0);
+  });
+
+  it("blocks memo-less sends when recipient sets SEP-0029 memoRequired", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+      address: VALID_RECIPIENT,
+      baseAccount: VALID_RECIPIENT,
+      exists: true,
+      memoRequired: true,
+      trusts: ["USDC"],
+      checkedAt: new Date().toISOString(),
+    });
+
+    renderWizard();
+
+    const recipientInput = screen.getByLabelText(/Recipient Stellar Address/i);
+    fireEvent.change(recipientInput, { target: { value: VALID_RECIPIENT } });
+
+    expect(await screen.findByTestId("memo-required-block")).toHaveTextContent(
+      /SEP-0029/i,
+    );
+    const continueBtn = screen.getByRole("button", {
+      name: /Continue to Amount/i,
+    });
+    expect(continueBtn).toBeDisabled();
+
+    // Entering a memo unblocks progression
+    const memoInput = screen.getByLabelText(/Memo \(Required\)/i);
+    await user.type(memoInput, "987654");
+    expect(continueBtn).toBeEnabled();
+  });
+
+  it("warns on missing trustline and unfunded account for non-XLM assets", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+      address: VALID_RECIPIENT,
+      baseAccount: VALID_RECIPIENT,
+      exists: true,
+      memoRequired: false,
+      trusts: [],
+      checkedAt: new Date().toISOString(),
+    });
+
+    renderWizard();
+    fireEvent.change(screen.getByLabelText(/Recipient Stellar Address/i), {
+      target: { value: VALID_RECIPIENT },
+    });
+    await user.click(
+      screen.getByRole("button", { name: /Continue to Amount/i }),
+    );
+
+    expect(
+      await screen.findByTestId("recipient-onchain-warnings"),
+    ).toHaveTextContent(/trustline for USDC/i);
+  });
+
+  it("warns when sending non-XLM to an unfunded account", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+      address: VALID_RECIPIENT,
+      baseAccount: VALID_RECIPIENT,
+      exists: false,
+      memoRequired: false,
+      trusts: [],
+      checkedAt: new Date().toISOString(),
+    });
+
+    renderWizard();
+    fireEvent.change(screen.getByLabelText(/Recipient Stellar Address/i), {
+      target: { value: VALID_RECIPIENT },
+    });
+    await user.click(
+      screen.getByRole("button", { name: /Continue to Amount/i }),
+    );
+
+    expect(
+      await screen.findByTestId("recipient-onchain-warnings"),
+    ).toHaveTextContent(/not funded/i);
   });
 });
