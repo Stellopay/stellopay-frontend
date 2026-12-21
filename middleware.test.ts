@@ -116,7 +116,7 @@ describe("middleware route protection", () => {
     },
   );
 
-  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary"])(
+  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary", "/payroll", "/payroll/7"])(
     "still protects %s",
     (pathname) => {
       expect(middleware(request(pathname)).status).toBe(307);

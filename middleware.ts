@@ -15,6 +15,7 @@ const PROTECTED_ROUTES = [
   "/notifications",
   "/approvals",
   "/reports",
+  "/payroll",
 ];
 
 /**
