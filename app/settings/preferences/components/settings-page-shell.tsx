@@ -34,6 +34,7 @@ import AccountSection, {
 import NotificationsSection, {
   DEFAULT_NOTIFICATION_SETTINGS,
   countActiveNotifications,
+  migrateNotificationSettings,
 } from "./notifications-section";
 import SecurityTab, { DEFAULT_TWO_FACTOR_ENABLED } from "./security-tab";
 import TaxDocumentsSection, {
@@ -156,9 +157,24 @@ export default function SettingsPageShell({
   const [savedNotificationSettings, setSavedNotificationSettings] = useState(
     DEFAULT_NOTIFICATION_SETTINGS,
   );
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("notification_preferences");
+      if (stored) {
+        const migrated = migrateNotificationSettings(JSON.parse(stored));
+        setNotificationSettings(migrated);
+        setSavedNotificationSettings(migrated);
+      }
+    } catch {
+      // Ignore parse errors or disabled storage
+    }
+  }, []);
+
   const hasUnsavedChanges =
     !isShallowEqual(profile, savedProfile) ||
-    !isShallowEqual(notificationSettings, savedNotificationSettings);
+    JSON.stringify(notificationSettings) !==
+      JSON.stringify(savedNotificationSettings);
 
   const { confirmDiscard } = useUnsavedChangesGuard(hasUnsavedChanges);
 
