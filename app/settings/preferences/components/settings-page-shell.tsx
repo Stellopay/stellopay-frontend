@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bell, FileText, Shield, UserRound, Wallet } from "lucide-react";
+import { Archive, Bell, FileText, Shield, UserRound, Wallet } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import SettingsHeader, {
   SettingsHeaderSection,
@@ -40,6 +40,7 @@ import TaxDocumentsSection, {
   type TaxDocument,
 } from "./tax-documents-section";
 import WalletsSection from "./wallets-section";
+import WorkspaceBackupSection from "./workspace-backup-section";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { isShallowEqual } from "@/utils/objectUtils";
 
@@ -81,6 +82,12 @@ function buildSections(statementCount: number): SettingsHeaderSection[] {
       label: "Statements",
       description: "Periodic statements and tax summaries.",
       badge: `${statementCount} ready`,
+    },
+    {
+      value: "backup",
+      label: "Backup",
+      description: "Export and import your local workspace data.",
+      badge: "Data",
     },
   ];
 }
@@ -245,6 +252,12 @@ export default function SettingsPageShell({
             value={statementCoverage}
             description="Tax summaries and statements stay available for export."
           />
+          <SummaryCard
+            icon={Archive}
+            label="Workspace backup"
+            value="Export / Import"
+            description="Download or restore a versioned JSON backup of local data."
+          />
         </section>
 
         <TabsContent value="account" className="mt-0">
@@ -280,6 +293,10 @@ export default function SettingsPageShell({
 
         <TabsContent value="documents" className="mt-0">
           <TaxDocumentsSection statements={statements} />
+        </TabsContent>
+
+        <TabsContent value="backup" className="mt-0">
+          <WorkspaceBackupSection highlightedSearchLabel={highlightedSearchLabel} />
         </TabsContent>
       </div>
 
