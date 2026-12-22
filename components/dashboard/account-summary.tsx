@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountSummary } from "@/hooks/useAccountSummary";
+import TrustlineManager from "@/components/dashboard/trustline-manager";
 
 export default function AccountSummary() {
   const [copied, setCopied] = useState(false);
@@ -15,7 +16,7 @@ export default function AccountSummary() {
 
   if (isLoading) {
     return (
-      <div className="max-w-full p-4 rounded-xl h-[12.75rem] my-6 border-[1px] border-[#2D2D2D] bg-[#0D0D0D80]">
+      <div className="max-w-full p-4 rounded-xl my-6 border-[1px] border-[#2D2D2D] bg-[#0D0D0D80]">
         <div className="w-full h-8 gap-3 mb-4 flex items-center">
           <Skeleton className="w-8 h-8 rounded-lg" />
           <Skeleton className="h-4 w-32" />
@@ -191,6 +192,7 @@ export default function AccountSummary() {
           </div>
         ))}
       </div>
+      <TrustlineManager data={data} onChanged={refetch} />
     </div>
   );
 }

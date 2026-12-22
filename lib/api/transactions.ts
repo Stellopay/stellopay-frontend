@@ -607,6 +607,7 @@ export interface AccountSummary {
   source: "horizon" | "mock";
   network: string;
   nativeBalance: string;
+  subentryCount: number;
   spendableBalance: string;
   isUnfunded: boolean;
   balances: AccountBalance[];
@@ -642,6 +643,7 @@ function horizonSummary(
     source: "horizon",
     network: networkId,
     nativeBalance: account.nativeBalance,
+    subentryCount: account.subentryCount,
     spendableBalance: account.spendableBalance,
     isUnfunded: false,
     balances: account.balances,
@@ -661,6 +663,7 @@ function unfundedSummary(address: string, networkId: string): AccountSummary {
     source: "horizon",
     network: networkId,
     nativeBalance: "0",
+    subentryCount: 0,
     spendableBalance: "0",
     isUnfunded: true,
     balances: [],
@@ -715,6 +718,7 @@ export async function getAccountSummary(
     source: "mock",
     network: network?.id ?? "",
     nativeBalance: "0",
+    subentryCount: 0,
     spendableBalance: "0",
     isUnfunded: false,
     balances: [],

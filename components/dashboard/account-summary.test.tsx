@@ -18,6 +18,7 @@ const baseSummary: AccountSummaryData = {
   source: "horizon",
   network: "stellar",
   nativeBalance: "12",
+  subentryCount: 2,
   spendableBalance: "10",
   isUnfunded: false,
   balances: [],
@@ -26,6 +27,13 @@ const baseSummary: AccountSummaryData = {
 
 vi.mock("@/hooks/useAccountSummary", () => ({
   useAccountSummary: () => mockUseAccountSummary(),
+}));
+
+vi.mock("@/context/wallet-context", () => ({
+  useWallet: () => ({
+    address: "GCUSTOMADDRESS",
+    network: { id: "stellar", name: "Stellar" },
+  }),
 }));
 
 describe("AccountSummary", () => {

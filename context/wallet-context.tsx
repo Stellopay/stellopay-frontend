@@ -44,9 +44,9 @@ import {
 import { useDirtyGuard as useDirtyGuardHook } from "@/hooks/useDirtyGuard";
 
 export const SUPPORTED_NETWORKS: Network[] = [
-  { id: "stellar", name: "Stellar" },
-  { id: "testnet", name: "Testnet" },
-  { id: "futurenet", name: "Futurenet" },
+  { id: "stellar", name: "Stellar", passphrase: "Public Global Stellar Network ; September 2015" },
+  { id: "testnet", name: "Testnet", passphrase: "Test SDF Network ; September 2015" },
+  { id: "futurenet", name: "Futurenet", passphrase: "Test SDF Future Network ; October 2022" },
 ];
 
 export const DEFAULT_NETWORK: Network = SUPPORTED_NETWORKS[0];
