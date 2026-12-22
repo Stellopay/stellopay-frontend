@@ -7,12 +7,88 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 import { PermissionsProvider } from "@/context/permissions-context";
 import { DEMO_PENDING_INVITES, DEMO_TEAM_MEMBERS } from "@/lib/demo-data";
 import { searchControls } from "@/components/settings-search";
 import TeamSection from "./team-section";
+
+const sorobanMocks = vi.hoisted(() => ({
+  scanRbacMembers: vi.fn(),
+  bulkGrant: vi.fn(),
+  bulkRevoke: vi.fn(),
+  transferOwnership: vi.fn(),
+  acceptOwnership: vi.fn(),
+  loadCachedOnChainRole: vi.fn(),
+  getCachedRbacRole: vi.fn(),
+}));
+
+vi.mock("@/lib/soroban/rbac", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/soroban/rbac")>();
+  return {
+    ...actual,
+    bulkGrant: sorobanMocks.bulkGrant,
+    bulkRevoke: sorobanMocks.bulkRevoke,
+    transferOwnership: sorobanMocks.transferOwnership,
+    acceptOwnership: sorobanMocks.acceptOwnership,
+    loadCachedOnChainRole: sorobanMocks.loadCachedOnChainRole,
+    getCachedRbacRole: sorobanMocks.getCachedRbacRole,
+  };
+});
+
+vi.mock("@/lib/soroban/rbac-members", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/soroban/rbac-members")
+  >();
+  return {
+    ...actual,
+    scanRbacMembers: sorobanMocks.scanRbacMembers,
+  };
+});
+
+function onChainSnapshot(pendingOwner: string | null = null) {
+  return {
+    members: [
+      {
+        id: "GOWNER",
+        address: "GOWNER",
+        roles: ["Admin" as const],
+        role: "Owner" as const,
+        isOwner: true,
+        joinedAt: "2026-01-01",
+      },
+      {
+        id: "GADMIN",
+        address: "GADMIN",
+        roles: ["Employer" as const],
+        role: "Finance" as const,
+        isOwner: false,
+        joinedAt: "2026-01-02",
+      },
+    ],
+    owner: "GOWNER",
+    pendingOwner,
+    scannedFromLedger: 1,
+    latestLedger: 100,
+    truncated: false,
+  };
+}
+
+function renderOnChainTeam(address = "GOWNER") {
+  return render(
+    <PermissionsProvider
+      rbacContractId="CTESTRBAC"
+      address={address}
+      networkId="testnet"
+    >
+      <TeamSection
+        initialMembers={DEMO_TEAM_MEMBERS}
+        initialPendingInvites={DEMO_PENDING_INVITES}
+      />
+    </PermissionsProvider>,
+  );
+}
 
 function renderTeamSection(
   initialRole: "Owner" | "Admin" | "Finance" | "Viewer" = "Owner",
@@ -28,6 +104,41 @@ function renderTeamSection(
 }
 
 describe("TeamSection", () => {
+  beforeEach(() => {
+    sorobanMocks.scanRbacMembers.mockReset();
+    sorobanMocks.bulkGrant.mockReset();
+    sorobanMocks.bulkRevoke.mockReset();
+    sorobanMocks.transferOwnership.mockReset();
+    sorobanMocks.acceptOwnership.mockReset();
+    sorobanMocks.loadCachedOnChainRole.mockReset();
+    sorobanMocks.getCachedRbacRole.mockReset();
+
+    sorobanMocks.getCachedRbacRole.mockReturnValue(null);
+    sorobanMocks.loadCachedOnChainRole.mockResolvedValue({
+      role: "Owner",
+      contractRoles: ["Admin"],
+      owner: "GOWNER",
+      isOwner: true,
+    });
+    sorobanMocks.scanRbacMembers.mockResolvedValue(onChainSnapshot());
+    sorobanMocks.bulkGrant.mockResolvedValue({
+      hash: "grant-hash",
+      status: "SUCCESS",
+    });
+    sorobanMocks.bulkRevoke.mockResolvedValue({
+      hash: "revoke-hash",
+      status: "SUCCESS",
+    });
+    sorobanMocks.transferOwnership.mockResolvedValue({
+      hash: "transfer-hash",
+      status: "SUCCESS",
+    });
+    sorobanMocks.acceptOwnership.mockResolvedValue({
+      hash: "accept-hash",
+      status: "SUCCESS",
+    });
+  });
+
   afterEach(() => {
     cleanup();
   });
@@ -204,5 +315,148 @@ describe("TeamSection", () => {
     const { container } = renderTeamSection("Owner");
     const results = await axe(container);
     expect(results.violations).toHaveLength(0);
+  });
+
+  it("renders on-chain members with role chips and blocks revoking the last Owner", async () => {
+    renderOnChainTeam("GOWNER");
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("onchain-member-row-GOWNER"),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("onchain-rbac-badge")).toHaveTextContent(
+      "On-chain RBAC",
+    );
+    expect(screen.getByTestId("onchain-team-role-GADMIN")).toHaveTextContent(
+      "Finance",
+    );
+    expect(
+      screen.getByTestId("onchain-role-chip-GADMIN-Employer"),
+    ).toHaveTextContent("Employer");
+
+    const revokeOwnerBtn = screen.getByTestId("onchain-revoke-GOWNER");
+    expect(revokeOwnerBtn).toBeDisabled();
+    expect(
+      screen.getByTestId("onchain-revoke-disabled-reason-GOWNER"),
+    ).toHaveTextContent(/cannot revoke the last owner/i);
+    fireEvent.click(revokeOwnerBtn);
+    expect(sorobanMocks.bulkRevoke).not.toHaveBeenCalled();
+  });
+
+  it("grants an on-chain role through bulk_grant with the expected args", async () => {
+    renderOnChainTeam("GOWNER");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("onchain-grant-submit")).toBeEnabled(),
+    );
+    fireEvent.change(
+      screen.getByLabelText(/wallet address to grant a role/i),
+      { target: { value: "GNEWMEMBER" } },
+    );
+    fireEvent.change(screen.getByLabelText(/contract role to grant/i), {
+      target: { value: "Arbiter" },
+    });
+    fireEvent.click(screen.getByTestId("onchain-grant-submit"));
+
+    await waitFor(() =>
+      expect(sorobanMocks.bulkGrant).toHaveBeenCalledWith(
+        "GOWNER",
+        "GNEWMEMBER",
+        ["Arbiter"],
+        expect.objectContaining({
+          contractId: "CTESTRBAC",
+          networkId: "testnet",
+          sourceAddress: "GOWNER",
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("onchain-member-row-GNEWMEMBER"),
+      ).toBeInTheDocument(),
+    );
+  });
+
+  it("revokes a non-owner member's roles through bulk_revoke", async () => {
+    renderOnChainTeam("GOWNER");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("onchain-revoke-GADMIN")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByTestId("onchain-revoke-GADMIN"));
+
+    await waitFor(() =>
+      expect(sorobanMocks.bulkRevoke).toHaveBeenCalledWith(
+        "GOWNER",
+        "GADMIN",
+        ["Employer"],
+        expect.objectContaining({
+          contractId: "CTESTRBAC",
+          networkId: "testnet",
+          sourceAddress: "GOWNER",
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId("onchain-member-row-GADMIN"),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("supports two-step ownership transfer via transfer_ownership and accept_ownership", async () => {
+    const { unmount } = renderOnChainTeam("GOWNER");
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("onchain-transfer-owner-submit"),
+      ).toBeEnabled(),
+    );
+    fireEvent.change(screen.getByLabelText(/proposed new owner address/i), {
+      target: { value: "GNEWOWNER" },
+    });
+    fireEvent.click(screen.getByTestId("onchain-transfer-owner-submit"));
+
+    await waitFor(() =>
+      expect(sorobanMocks.transferOwnership).toHaveBeenCalledWith(
+        "GOWNER",
+        "GNEWOWNER",
+        expect.objectContaining({
+          contractId: "CTESTRBAC",
+          networkId: "testnet",
+          sourceAddress: "GOWNER",
+        }),
+      ),
+    );
+    expect(screen.getByTestId("onchain-pending-owner")).toHaveTextContent(
+      "GNEWOWNER",
+    );
+
+    unmount();
+    sorobanMocks.scanRbacMembers.mockResolvedValue(
+      onChainSnapshot("GNEWOWNER"),
+    );
+    renderOnChainTeam("GNEWOWNER");
+
+    await waitFor(() =>
+      expect(screen.getByTestId("onchain-pending-owner")).toHaveTextContent(
+        "GNEWOWNER",
+      ),
+    );
+    const acceptBtn = screen.getByTestId("onchain-accept-owner-button");
+    await waitFor(() => expect(acceptBtn).toBeEnabled());
+    fireEvent.click(acceptBtn);
+
+    await waitFor(() =>
+      expect(sorobanMocks.acceptOwnership).toHaveBeenCalledWith(
+        "GNEWOWNER",
+        expect.objectContaining({
+          contractId: "CTESTRBAC",
+          networkId: "testnet",
+          sourceAddress: "GNEWOWNER",
+        }),
+      ),
+    );
   });
 });

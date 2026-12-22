@@ -13,6 +13,9 @@ import type { Contract, ContractAction, ContractStatus } from "@/types/contract"
 import { formatMinorUnits } from "@/utils/moneyUtils";
 import { cn } from "@/utils/commonUtils";
 import { ContractActionDialog } from "./components/contract-action-dialog";
+import { DisputeBanner } from "@/app/disputes/components/dispute-banner";
+import { RaiseDisputeDialog } from "@/app/disputes/components/raise-dispute-dialog";
+import type { SorobanNetworkId } from "@/lib/soroban/client";
 
 const STATUS_FILTERS: Array<"all" | ContractStatus> = [
   "all",
@@ -45,6 +48,7 @@ export default function ContractsPage() {
   const { address, network } = useWallet();
   const account = createAccountScope(network.id, address);
   const [contracts, setContracts] = useState<Contract[]>([]);
+  const [disputedIds, setDisputedIds] = useState<Record<string, number>>({});
   const [statusFilter, setStatusFilter] = useState<"all" | ContractStatus>(
     "all",
   );
@@ -189,6 +193,16 @@ export default function ContractsPage() {
                     <div className="max-w-[12rem] truncate text-xs text-zinc-500">
                       {contract.id}
                     </div>
+                    {disputedIds[contract.id] !== undefined && (
+                      <DisputeBanner
+                        agreementId={contract.id}
+                        disputeStatus="Raised"
+                        disputeRaisedAt={disputedIds[contract.id]}
+                        compact
+                        showDisputesLink
+                        className="mt-2"
+                      />
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="font-medium">
@@ -228,6 +242,33 @@ export default function ContractsPage() {
                           onConfirm={() => handleAction(contract, action)}
                         />
                       ))}
+                      {contract.status === "active" &&
+                        disputedIds[contract.id] === undefined && (
+                          <RaiseDisputeDialog
+                            agreement={{
+                              id: contract.id,
+                              title: contract.title,
+                              employer:
+                                contract.parties.find((p) => p.role === "client")
+                                  ?.address ?? "",
+                              contributor:
+                                contract.parties.find(
+                                  (p) => p.role === "contractor",
+                                )?.address ?? "",
+                              status: "Active",
+                              dispute_status: "None",
+                            }}
+                            callerAddress={address}
+                            networkId={network.id as SorobanNetworkId}
+                            onDisputeRaised={(id) => {
+                              setDisputedIds((prev) => ({
+                                ...prev,
+                                [id]: Math.floor(Date.now() / 1000),
+                              }));
+                              toast.success("Dispute raised on-chain.");
+                            }}
+                          />
+                        )}
                       {getContractActions(contract.status).length === 0 && (
                         <span className="text-xs text-zinc-500">Final state</span>
                       )}

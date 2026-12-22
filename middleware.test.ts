@@ -116,7 +116,7 @@ describe("middleware route protection", () => {
     },
   );
 
-  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary"])(
+  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary", "/disputes"])(
     "still protects %s",
     (pathname) => {
       expect(middleware(request(pathname)).status).toBe(307);
@@ -124,7 +124,7 @@ describe("middleware route protection", () => {
     },
   );
 
-  it.each(["/auth/login", "/help/support", "/offline", "/verify-email"])(
+  it.each(["/auth/login", "/help/support", "/offline", "/verify-email", "/pay", "/pay?uri=web%2Bstellar%3Apay%3Fdestination%3DGAAQ"])(
     "still lets public route %s through without a session",
     (pathname) => {
       expect(passedThrough(middleware(request(pathname)))).toBe(true);
