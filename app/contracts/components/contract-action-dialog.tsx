@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,13 +13,16 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { usePendingAction } from "@/hooks/usePendingAction";
 import { canTransitionContract } from "@/lib/contracts-state";
 import type { Contract, ContractAction } from "@/types/contract";
 
 const CANCEL_TOKEN = "CANCEL";
 
+export type ContractDialogAction = ContractAction | "finalize";
+
 const ACTION_COPY: Record<
-  ContractAction,
+  ContractDialogAction,
   {
     trigger: string;
     title: string;
@@ -47,52 +50,93 @@ const ACTION_COPY: Record<
     dismiss: "Keep active",
     destructive: false,
   },
+  pause: {
+    trigger: "Pause",
+    title: "Pause this agreement?",
+    description:
+      "Claims are blocked while the agreement is paused. You can resume it later.",
+    confirm: "Pause agreement",
+    dismiss: "Keep active",
+    destructive: false,
+  },
+  resume: {
+    trigger: "Resume",
+    title: "Resume this agreement?",
+    description:
+      "The agreement returns to Active and claims can be processed again.",
+    confirm: "Resume agreement",
+    dismiss: "Keep paused",
+    destructive: false,
+  },
   cancel: {
     trigger: "Cancel contract",
     title: "Cancel this contract?",
     description:
-      "Cancellation is permanent. The contract will no longer be available for activation or completion.",
+      "Cancellation is permanent. Contributors can still claim during the grace period, after which the remaining balance can be finalized.",
     confirm: "Cancel contract",
     dismiss: "Keep contract",
+    destructive: true,
+  },
+  finalize: {
+    trigger: "Finalize grace period",
+    title: "Finalize the grace period?",
+    description:
+      "The grace window has ended. Finalizing refunds the remaining escrow balance to the employer and closes the agreement.",
+    confirm: "Finalize grace period",
+    dismiss: "Not yet",
     destructive: true,
   },
 };
 
 interface ContractActionDialogProps {
-  contract: Contract;
-  action: ContractAction;
-  onConfirm: () => void;
+  contract: Pick<Contract, "id" | "status">;
+  action: ContractDialogAction;
+  onConfirm: () => void | Promise<void>;
+  disabled?: boolean;
 }
 
 export function ContractActionDialog({
   contract,
   action,
   onConfirm,
+  disabled = false,
 }: ContractActionDialogProps) {
   const [open, setOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const copy = ACTION_COPY[action];
+  const { isPending, error, run, reset } = usePendingAction();
 
-  if (!canTransitionContract(contract.status, action)) return null;
+  if (action !== "finalize" && !canTransitionContract(contract.status, action)) {
+    return null;
+  }
 
-  const isConfirmed = action !== "cancel" || confirmation === CANCEL_TOKEN;
+  const needsToken = action === "cancel";
+  const isConfirmed = !needsToken || confirmation === CANCEL_TOKEN;
   const inputId = `cancel-contract-${contract.id}`;
 
   const handleOpenChange = (nextOpen: boolean) => {
+    if (isPending && !nextOpen) return;
     setOpen(nextOpen);
-    if (!nextOpen) setConfirmation("");
+    if (!nextOpen) {
+      setConfirmation("");
+      reset();
+    }
   };
 
-  const handleConfirm = () => {
-    if (!isConfirmed) return;
-    onConfirm();
-    handleOpenChange(false);
+  const handleConfirm = async () => {
+    if (!isConfirmed || isPending) return;
+    const succeeded = await run(onConfirm);
+    if (succeeded) handleOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button variant={copy.destructive ? "destructive" : "outline"} size="sm">
+        <Button
+          variant={copy.destructive ? "destructive" : "outline"}
+          size="sm"
+          disabled={disabled}
+        >
           {copy.trigger}
         </Button>
       </DialogTrigger>
@@ -113,7 +157,7 @@ export function ContractActionDialog({
           </div>
         </DialogHeader>
 
-        {action === "cancel" && (
+        {needsToken && (
           <div className="space-y-2">
             <label
               htmlFor={inputId}
@@ -128,20 +172,42 @@ export function ContractActionDialog({
               aria-required
               aria-invalid={confirmation.length > 0 && !isConfirmed}
               autoComplete="off"
+              disabled={isPending}
             />
           </div>
         )}
 
+        {error && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-700 dark:text-red-300"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>{error}</span>
+          </div>
+        )}
+
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)}>
+          <Button
+            variant="outline"
+            onClick={() => handleOpenChange(false)}
+            disabled={isPending}
+          >
             {copy.dismiss}
           </Button>
           <Button
             variant={copy.destructive ? "destructive" : "default"}
-            disabled={!isConfirmed}
-            onClick={handleConfirm}
+            disabled={!isConfirmed || isPending}
+            onClick={() => void handleConfirm()}
           >
-            {copy.confirm}
+            {isPending ? (
+              <>
+                <Loader2 className="size-4 animate-spin" aria-hidden />
+                Submitting...
+              </>
+            ) : (
+              copy.confirm
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>
