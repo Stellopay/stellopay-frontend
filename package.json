@@ -40,6 +40,7 @@
     "@stellar/stellar-sdk": "^13.3.0",
     "@stellar/stellar-sdk": "^17.5.0",
     "@stellar/stellar-sdk": "13.3.0",
+    "@stellar/stellar-sdk": "^17.5.0",
     "@testing-library/dom": "^10.4.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
