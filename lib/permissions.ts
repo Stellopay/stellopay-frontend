@@ -9,9 +9,109 @@ import {
   type TeamRole,
 } from "@/types/team";
 import { isValidEmail } from "@/utils/authUtils";
+import type { ContractRole } from "@/lib/soroban/rbac";
 
 export { PERMISSION_MATRIX, PERMISSIONS, ROLES };
 export type { Permission, PermissionActionState, TeamMember, TeamRole, PendingInvite };
+
+/**
+ * On-chain RBAC role resolution
+ * -----------------------------
+ * The Soroban `rbac` contract defines four direct roles — `Admin`, `Employer`,
+ * `Employee`, and `Arbiter` (`onchain/contracts/rbac-interface/src/lib.rs`) —
+ * plus a separate `owner()` address. The app's team model has
+ * `Owner | Admin | Finance | Viewer`, so we resolve them with the following
+ * documented mapping:
+ *
+ * 1. `owner()` address            -> `Owner` (highest precedence; the contract
+ *    automatically grants the owner `Admin` too, but only the owner has full
+ *    workspace control including `security:manage`).
+ * 2. `Admin`                      -> `Admin` (on-chain Admin implies every
+ *    contract role; in the app Admin manages team/payroll/wallets/settings but
+ *    not security).
+ * 3. `Employer`                   -> `Finance` (runs payroll, manages wallets,
+ *    exports statements; Employer also implies Employee on-chain).
+ * 4. `Employee` or `Arbiter`      -> `Viewer` (read-only workspace access; an
+ *    Arbiter only holds dispute-resolution authority on-chain and does not
+ *    receive workspace mutation permissions here).
+ * 5. No direct roles              -> `Viewer` (least privilege; when an RBAC
+ *    contract is configured we never fall back to the local Owner role).
+ *
+ * When an address holds multiple direct roles, the highest-precedence role
+ * above wins. The inverse map is used by the team UI when translating an app
+ * role change/grant into contract `Role` arguments:
+ *
+ * - `Owner` -> `Admin` (ownership itself is transferred via
+ *   `transfer_ownership` + `accept_ownership`)
+ * - `Admin` -> `Admin`
+ * - `Finance` -> `Employer`
+ * - `Viewer` -> `Employee`
+ */
+export const CONTRACT_ROLE_TO_TEAM_ROLE: Readonly<
+  Record<ContractRole, TeamRole>
+> = {
+  Admin: "Admin",
+  Employer: "Finance",
+  Employee: "Viewer",
+  Arbiter: "Viewer",
+} as const;
+
+export const TEAM_ROLE_TO_CONTRACT_ROLE: Readonly<
+  Record<TeamRole, ContractRole>
+> = {
+  Owner: "Admin",
+  Admin: "Admin",
+  Finance: "Employer",
+  Viewer: "Employee",
+} as const;
+
+/** Highest-precedence contract role first. */
+export const CONTRACT_ROLE_PRECEDENCE: readonly ContractRole[] = [
+  "Admin",
+  "Employer",
+  "Employee",
+  "Arbiter",
+] as const;
+
+export function mapContractRoleToTeamRole(role: ContractRole): TeamRole {
+  return CONTRACT_ROLE_TO_TEAM_ROLE[role] ?? "Viewer";
+}
+
+export function teamRoleToContractRole(role: TeamRole): ContractRole {
+  return TEAM_ROLE_TO_CONTRACT_ROLE[role] ?? "Employee";
+}
+
+export function mapContractRolesToTeamRole(
+  roles: readonly ContractRole[],
+): TeamRole {
+  for (const candidate of CONTRACT_ROLE_PRECEDENCE) {
+    if (roles.includes(candidate)) {
+      return mapContractRoleToTeamRole(candidate);
+    }
+  }
+  return "Viewer";
+}
+
+export interface ResolveOnChainRoleInput {
+  readonly roles: readonly ContractRole[];
+  readonly owner: string | null;
+  readonly address: string | null;
+}
+
+/**
+ * Resolves the app role for an address from its on-chain contract roles and
+ * the contract's `owner()`. See the mapping documentation above.
+ */
+export function resolveOnChainTeamRole({
+  roles,
+  owner,
+  address,
+}: ResolveOnChainRoleInput): TeamRole {
+  if (address !== null && owner !== null && address === owner) {
+    return "Owner";
+  }
+  return mapContractRolesToTeamRole(roles);
+}
 
 const PERMISSION_LABELS: Readonly<Record<Permission, string>> = {
   [PERMISSIONS.TEAM_VIEW]: "view team members",
