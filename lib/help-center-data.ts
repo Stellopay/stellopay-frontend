@@ -1,3 +1,18 @@
+import {
+  ACCOUNT_MANAGEMENT_ARTICLES,
+  SECURITY_PRIVACY_ARTICLES,
+  type HelpArticle,
+} from "@/lib/help-articles";
+
+/** Unique keywords from a set of articles, so search finds their content. */
+function articleKeywords(articles: Record<string, HelpArticle>): string[] {
+  return Object.values(articles).flatMap((article) => article.keywords);
+}
+
+function uniqueKeywords(keywords: string[]): string[] {
+  return Array.from(new Set(keywords.map((keyword) => keyword.toLowerCase())));
+}
+
 export interface HelpTopic {
   id: string;
   title: string;
@@ -14,7 +29,15 @@ export const HELP_TOPICS: HelpTopic[] = [
     subtitle:
       "Update your profile, reset your password, and manage your account settings",
     link: "/help/support/accountManagement",
-    keywords: ["profile", "password", "settings", "login", "verification", "deactivation"],
+    keywords: uniqueKeywords([
+      "profile",
+      "password",
+      "settings",
+      "login",
+      "verification",
+      "deactivation",
+      ...articleKeywords(ACCOUNT_MANAGEMENT_ARTICLES),
+    ]),
     hasSubPage: true,
   },
   {
@@ -32,7 +55,15 @@ export const HELP_TOPICS: HelpTopic[] = [
     subtitle:
       "Keep your account safe with 2FA, fraud prevention, and privacy controls",
     link: "/help/support/securityPrivacy",
-    keywords: ["2fa", "fraud", "privacy", "hack", "secure", "authentication"],
+    keywords: uniqueKeywords([
+      "2fa",
+      "fraud",
+      "privacy",
+      "hack",
+      "secure",
+      "authentication",
+      ...articleKeywords(SECURITY_PRIVACY_ARTICLES),
+    ]),
     hasSubPage: false,
   },
   {
