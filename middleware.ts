@@ -14,11 +14,15 @@ const PROTECTED_ROUTES = [
   "/recipients",
   "/notifications",
   "/approvals",
+  "/disputes",
   "/reports",
+  "/payroll",
 ];
 
 /**
  * Routes that should bypass the session check entirely.
+ * Every non-public route requires a session cookie.
+ * Public routes, including the session-expired interstitial, bypass the check.
  */
 const PUBLIC_ROUTES = [
   "/auth/login",
@@ -28,6 +32,7 @@ const PUBLIC_ROUTES = [
   "/verify-email",
   "/help",
   "/offline",
+  "/pay",
   "/_next",
   "/api",
   "/favicon.ico",
@@ -46,6 +51,17 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/manifest.json",
   "/sw.js",
 ]);
+
+/** Match public route segments while retaining Next.js asset-prefix semantics. */
+export function isPublicPath(pathname: string): boolean {
+  return (
+    pathname.startsWith("/_next") ||
+    PUBLIC_EXACT_PATHS.has(pathname) ||
+    PUBLIC_ROUTES.some(
+      (route) => pathname === route || pathname.startsWith(`${route}/`),
+    )
+  );
+}
 
 /**
  * Name of the session cookie.
@@ -136,10 +152,7 @@ export function middleware(request: NextRequest) {
   };
 
   // Allow public routes and static assets through immediately.
-  if (
-    PUBLIC_EXACT_PATHS.has(pathname) ||
-    PUBLIC_ROUTES.some((route) => pathname.startsWith(route))
-  ) {
+  if (isPublicPath(pathname)) {
     return nextResponse();
   }
 

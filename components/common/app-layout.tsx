@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { SideBar } from "./side-bar";
 import Navbar from "@/components/common/navbar";
 import FeedbackWidget from "@/components/common/feedback-widget";
@@ -21,6 +21,8 @@ import { registerCommand, type Command } from "@/lib/command-registry";
 import { getTransactions, MAX_TRANSACTION_PAGE_SIZE } from "@/lib/api";
 import type { Transaction, TransactionProps } from "@/types/transaction";
 import { downloadCsvContent, generateTransactionsCsv } from "@/utils/csvUtils";
+import { X } from "lucide-react";
+import { useEmergencyPause } from "@/hooks/useEmergencyPause";
 
 /** CSS selector that matches all natively focusable elements. */
 const FOCUSABLE_SELECTOR = [
@@ -36,6 +38,20 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const router = useRouter();
   const { toggleTheme } = useTheme();
   const { address, connect, disconnect } = useWallet();
+  const { state, isPaused, isUnknown, isLoading } =
+    useEmergencyPause();
+  const [pauseBannerDismissedSignature, setPauseBannerDismissedSignature] =
+    useState<string | null>(() => {
+      if (typeof window === "undefined") return null;
+      try {
+        return window.sessionStorage.getItem(
+          "stellopay.emergency-pause.dismissed-signature",
+        );
+      } catch {
+        return null;
+      }
+    });
+  const { confirmDiscard } = useDirtyGuard();
   const { confirmNavigation } = useDirtyGuard();
   const navigate = useCallback(
     (href: string) => {
@@ -190,6 +206,28 @@ export default function AppLayout({ children }: AppLayoutProps) {
     };
   }, [isMobileSidebarOpen]);
 
+  const pauseSignature = isPaused
+    ? `paused:${state?.pausedAt ?? "unknown"}:${state?.timelockEnd ?? "none"}`
+    : isUnknown
+      ? "unknown"
+      : "active";
+  const showPauseBanner =
+    !isLoading &&
+    (isPaused || isUnknown) &&
+    pauseBannerDismissedSignature !== pauseSignature;
+
+  const dismissPauseBanner = useCallback(() => {
+    setPauseBannerDismissedSignature(pauseSignature);
+    try {
+      window.sessionStorage.setItem(
+        "stellopay.emergency-pause.dismissed-signature",
+        pauseSignature,
+      );
+    } catch {
+      // Session storage is optional; the in-memory dismissal still applies.
+    }
+  }, [pauseSignature]);
+
   return (
     <div className="relative h-screen overflow-hidden">
       {/*
@@ -208,6 +246,34 @@ export default function AppLayout({ children }: AppLayoutProps) {
       >
         Skip to main content
       </a>
+
+      {showPauseBanner && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          data-testid="emergency-pause-banner"
+          className={
+            "fixed inset-x-0 top-0 z-[9997] flex items-center justify-between gap-3 border-b px-4 py-3 text-sm font-medium " +
+            (isPaused
+              ? "border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100"
+              : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100")
+          }
+        >
+          <span>
+            {isPaused
+              ? "Emergency pause is active. Contract write actions are temporarily disabled."
+              : "Emergency pause status is unknown. Contract writes rely on simulation."}
+          </span>
+          <button
+            type="button"
+            onClick={dismissPauseBanner}
+            aria-label="Dismiss emergency pause notification"
+            className="shrink-0 rounded-sm p-1 opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       <div
         className={`grid h-full transition-all duration-300 ease-in-out ${

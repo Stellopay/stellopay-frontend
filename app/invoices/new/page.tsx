@@ -42,6 +42,9 @@ function emptyValues(): InvoiceFormValues {
     dueDate: dateAfter(30),
     taxRate: "0",
     notes: "",
+    payTo: "",
+    assetCode: "XLM",
+    assetIssuer: "",
     lineItems: [{ id: "", description: "", quantity: 1, unitPrice: "0.00" }],
   };
 }
@@ -105,6 +108,9 @@ export default function NewInvoicePage() {
       dueDate: invoice.dueDate,
       taxRate: invoice.taxRate,
       notes: invoice.notes,
+      payTo: invoice.payTo ?? "",
+      assetCode: invoice.asset?.code ?? "XLM",
+      assetIssuer: invoice.asset?.issuer ?? "",
       lineItems: invoice.lineItems.map((item) => ({
         id: item.id,
         description: item.description,
@@ -135,6 +141,11 @@ export default function NewInvoicePage() {
       taxRate: values.taxRate,
       notes: values.notes.trim(),
       status: "draft",
+      payTo: values.payTo?.trim() || address || undefined,
+      asset: {
+        code: (values.assetCode?.trim() || "XLM").toUpperCase(),
+        issuer: values.assetIssuer?.trim() || undefined,
+      },
       lineItems: values.lineItems.map((item, index) => ({
         id: item.id || `line-${index + 1}`,
         description: item.description.trim(),
@@ -259,6 +270,63 @@ export default function NewInvoicePage() {
                 <FieldError
                   id="currency-error"
                   message={errors.currency?.message}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="payTo"
+                  className="mb-1 block text-sm font-medium"
+                >
+                  Pay-to address
+                </label>
+                <Input
+                  id="payTo"
+                  placeholder={address ?? "Your Stellar address"}
+                  aria-invalid={Boolean(errors.payTo)}
+                  aria-describedby={errors.payTo ? "payTo-error" : undefined}
+                  {...register("payTo")}
+                />
+                <FieldError id="payTo-error" message={errors.payTo?.message} />
+              </div>
+              <div>
+                <label
+                  htmlFor="assetCode"
+                  className="mb-1 block text-sm font-medium"
+                >
+                  Asset code
+                </label>
+                <Input
+                  id="assetCode"
+                  placeholder="XLM"
+                  aria-invalid={Boolean(errors.assetCode)}
+                  aria-describedby={
+                    errors.assetCode ? "assetCode-error" : undefined
+                  }
+                  {...register("assetCode")}
+                />
+                <FieldError
+                  id="assetCode-error"
+                  message={errors.assetCode?.message}
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="assetIssuer"
+                  className="mb-1 block text-sm font-medium"
+                >
+                  Asset issuer (optional)
+                </label>
+                <Input
+                  id="assetIssuer"
+                  aria-invalid={Boolean(errors.assetIssuer)}
+                  aria-describedby={
+                    errors.assetIssuer ? "assetIssuer-error" : undefined
+                  }
+                  {...register("assetIssuer")}
+                />
+                <FieldError
+                  id="assetIssuer-error"
+                  message={errors.assetIssuer?.message}
                 />
               </div>
               <div>

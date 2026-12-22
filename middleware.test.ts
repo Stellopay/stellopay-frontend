@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import {
+  isPublicPath,
   middleware,
   MiddlewareValidationError,
   validatePathname,
@@ -17,6 +18,32 @@ function request(pathname: string, cookie?: string) {
 
 /** NextResponse.next() marks pass-through with this header. */
 const passedThrough = (res: Response) => res.headers.get("x-middleware-next") === "1";
+
+describe("isPublicPath", () => {
+  it.each([
+    "/auth/login", "/auth/sign-up", "/auth/forgot-password", "/auth/session-expired",
+    "/verify-email", "/help", "/offline", "/api", "/favicon.ico",
+  ])("matches %s only at a path-segment boundary", (route) => {
+    expect(isPublicPath(route)).toBe(true);
+    expect(isPublicPath(`${route}/`)).toBe(true);
+    expect(isPublicPath(`${route}/child`)).toBe(true);
+    expect(isPublicPath(`${route}-extra`)).toBe(false);
+  });
+
+  it.each(["/_next", "/_next/static/chunk.js", "/_next/image", "/_next-extra"])(
+    "preserves Next.js prefix handling for %s",
+    (pathname) => expect(isPublicPath(pathname)).toBe(true),
+  );
+
+  it.each(["/", "/robots.txt", "/sitemap.xml", "/opengraph-image", "/manifest.json", "/sw.js"])(
+    "matches the exact public path %s without making its descendants public",
+    (pathname) => {
+      expect(isPublicPath(pathname)).toBe(true);
+      expect(isPublicPath(`${pathname}child`)).toBe(false);
+      if (pathname !== "/") expect(isPublicPath(`${pathname}/child`)).toBe(false);
+    },
+  );
+});
 
 describe("validatePathname", () => {
   it("throws INVALID_PATHNAME for non-string inputs", () => {
@@ -96,6 +123,33 @@ describe("validatePathname", () => {
 });
 
 describe("middleware route protection", () => {
+  it.each([
+    "/apiary",
+    "/helpers",
+    "/offline-reports",
+    "/verify-emailer",
+    "/auth/login-extra",
+    "/auth/sign-up-extra",
+    "/auth/forgot-password-extra",
+    "/auth/session-expired-extra",
+    "/favicon.ico-extra",
+  ])("protects look-alike public path %s", (pathname) => {
+    const res = middleware(request(pathname));
+
+    expect(res.status).toBe(307);
+    const location = new URL(res.headers.get("location") ?? "");
+    expect(location.pathname).toBe("/auth/session-expired");
+    expect(location.searchParams.get("returnTo")).toBe(pathname);
+    expect(passedThrough(middleware(request(pathname, "stellopay:session=abc")))).toBe(true);
+  });
+
+  it.each(["/api", "/api/", "/api/x", "/help", "/help/", "/help/support"])(
+    "allows public path boundaries for %s",
+    (pathname) => {
+      expect(passedThrough(middleware(request(pathname)))).toBe(true);
+    },
+  );
+
   it.each(["/notifications", "/notifications/settings"])(
     "redirects unauthenticated requests for %s to the session-expired page",
     (pathname) => {
@@ -116,7 +170,8 @@ describe("middleware route protection", () => {
     },
   );
 
-  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary"])(
+  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary", "/disputes"])(
+  it.each(["/dashboard", "/transactions", "/settings/preferences", "/account-summary", "/payroll", "/payroll/7"])(
     "still protects %s",
     (pathname) => {
       expect(middleware(request(pathname)).status).toBe(307);
@@ -124,7 +179,7 @@ describe("middleware route protection", () => {
     },
   );
 
-  it.each(["/auth/login", "/help/support", "/offline", "/verify-email"])(
+  it.each(["/auth/login", "/help/support", "/offline", "/verify-email", "/pay", "/pay?uri=web%2Bstellar%3Apay%3Fdestination%3DGAAQ"])(
     "still lets public route %s through without a session",
     (pathname) => {
       expect(passedThrough(middleware(request(pathname)))).toBe(true);

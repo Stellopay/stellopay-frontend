@@ -6,8 +6,10 @@ import React, {
   isValidElement,
   useCallback,
   useContext,
+  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -16,17 +18,37 @@ import {
   can as checkCan,
   getPermissionActionState,
 } from "@/lib/permissions";
+import { getRbacContractId } from "@/lib/soroban/config";
+import {
+  getCachedRbacRole,
+  loadCachedOnChainRole,
+  resolveNoWalletRole,
+  type OnChainRoleResult,
+} from "@/lib/soroban/rbac";
+import { useOptionalWallet } from "@/context/wallet-context";
 import type {
   Permission,
   PermissionActionState,
   TeamRole,
 } from "@/types/team";
 
+export type RoleSource = "local" | "onchain";
+
 export interface PermissionsContextValue {
   role: TeamRole;
   setRole: (nextRole: TeamRole) => void;
   can: (permission: Permission) => boolean;
   getActionState: (permission: Permission) => PermissionActionState;
+  /** True while on-chain role resolution is in flight. */
+  isLoading: boolean;
+  /** Whether permissions are backed by a configured on-chain RBAC contract. */
+  isOnChain: boolean;
+  roleSource: RoleSource;
+  roleError: string | null;
+  address: string | null;
+  networkId: string;
+  rbacContractId: string | null;
+  refreshRole: () => void;
 }
 
 const DEFAULT_ROLE: TeamRole = "Owner";
@@ -40,19 +62,179 @@ export interface PermissionsProviderProps {
   initialRole?: TeamRole;
   role?: TeamRole;
   onRoleChange?: (nextRole: TeamRole) => void;
+  /**
+   * Optional wallet/network overrides (primarily for tests and server-rendered
+   * previews). When omitted the provider reads the active wallet context.
+   */
+  address?: string | null;
+  networkId?: string;
+  /**
+   * Explicit RBAC contract id override. `undefined` resolves from network env
+   * config; `null` forces local-role mode.
+   */
+  rbacContractId?: string | null;
 }
+
+type OnChainRoleState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "ready"; result: OnChainRoleResult }
+  | { status: "error"; error: string };
 
 export function PermissionsProvider({
   children,
   initialRole = DEFAULT_ROLE,
   role: controlledRole,
   onRoleChange,
+  address: addressProp,
+  networkId: networkIdProp,
+  rbacContractId: rbacContractIdProp,
 }: PermissionsProviderProps) {
+  const wallet = useOptionalWallet();
   const [internalRole, setInternalRole] = useState<TeamRole>(
     controlledRole ?? initialRole,
   );
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const activeRole = controlledRole ?? internalRole;
+  const resolvedAddress =
+    addressProp !== undefined ? addressProp : (wallet?.address ?? null);
+  const resolvedNetworkId =
+    networkIdProp ?? wallet?.network?.id ?? "stellar";
+  const resolvedContractId = (() => {
+    if (rbacContractIdProp !== undefined) {
+      const trimmed = rbacContractIdProp?.trim();
+      return trimmed ? trimmed : null;
+    }
+    return getRbacContractId(resolvedNetworkId);
+  })();
+  const isOnChain = Boolean(resolvedContractId);
+
+  const buildInitialState = useCallback(
+    (): OnChainRoleState => {
+      if (!isOnChain) return { status: "idle" };
+      if (!resolvedAddress) {
+        return { status: "ready", result: resolveNoWalletRole() };
+      }
+      const cached = getCachedRbacRole(
+        resolvedNetworkId,
+        resolvedAddress,
+        resolvedContractId,
+      );
+      return cached
+        ? { status: "ready", result: cached }
+        : { status: "loading" };
+    },
+    [
+      isOnChain,
+      resolvedAddress,
+      resolvedNetworkId,
+      resolvedContractId,
+    ],
+  );
+
+  const [onChainState, setOnChainState] =
+    useState<OnChainRoleState>(buildInitialState);
+
+  // Reset synchronously when the account/network/contract scope changes so the
+  // UI never flashes the previous account's role while the new fetch starts.
+  const requestKey = isOnChain
+    ? `${resolvedNetworkId}:${resolvedAddress ?? ""}:${resolvedContractId ?? ""}`
+    : null;
+  const previousRequestKey = useRef(requestKey);
+  if (previousRequestKey.current !== requestKey) {
+    previousRequestKey.current = requestKey;
+    setOnChainState(buildInitialState());
+    setRefreshTick(0);
+  }
+
+  const lastEffectiveScope = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!isOnChain || !resolvedContractId) return;
+    if (!resolvedAddress) {
+      lastEffectiveScope.current = requestKey;
+      setOnChainState({ status: "ready", result: resolveNoWalletRole() });
+      return;
+    }
+
+    // Wallet/network switches always refetch even if an older cache entry for
+    // the new scope is still within its TTL; a fresh mount of the same scope
+    // can hydrate from the cache synchronously.
+    const scopeChanged =
+      lastEffectiveScope.current !== null &&
+      lastEffectiveScope.current !== requestKey;
+    lastEffectiveScope.current = requestKey;
+
+    const force = refreshTick > 0 || scopeChanged;
+    if (!force) {
+      const cached = getCachedRbacRole(
+        resolvedNetworkId,
+        resolvedAddress,
+        resolvedContractId,
+      );
+      if (cached) {
+        setOnChainState({ status: "ready", result: cached });
+        return;
+      }
+    }
+
+    let cancelled = false;
+    setOnChainState({ status: "loading" });
+
+    loadCachedOnChainRole({
+      address: resolvedAddress,
+      networkId: resolvedNetworkId,
+      contractId: resolvedContractId,
+      force,
+    })
+      .then((result) => {
+        if (!cancelled) {
+          setOnChainState({ status: "ready", result });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setOnChainState({
+            status: "error",
+            error:
+              error instanceof Error
+                ? error.message
+                : "Failed to load on-chain role.",
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isOnChain,
+    resolvedContractId,
+    resolvedAddress,
+    resolvedNetworkId,
+    refreshTick,
+    requestKey,
+  ]);
+
+  const refreshRole = useCallback(() => {
+    setRefreshTick((tick) => tick + 1);
+  }, []);
+
+  const localRole = controlledRole ?? internalRole;
+  const effectiveRole: TeamRole = isOnChain
+    ? onChainState.status === "ready"
+      ? onChainState.result.role
+      : "Viewer"
+    : localRole;
+
+  const isLoading =
+    isOnChain &&
+    Boolean(resolvedAddress) &&
+    (onChainState.status === "loading" || onChainState.status === "idle");
+  const roleError =
+    isOnChain && onChainState.status === "error"
+      ? onChainState.error
+      : null;
 
   const setRole = useCallback(
     (nextRole: TeamRole) => {
@@ -65,23 +247,77 @@ export function PermissionsProvider({
   );
 
   const can = useCallback(
-    (permission: Permission) => checkCan(activeRole, permission),
-    [activeRole],
+    (permission: Permission) => {
+      if (isOnChain) {
+        if (onChainState.status !== "ready") return false;
+        return checkCan(onChainState.result.role, permission);
+      }
+      return checkCan(effectiveRole, permission);
+    },
+    [isOnChain, onChainState, effectiveRole],
   );
 
   const getActionState = useCallback(
-    (permission: Permission) => getPermissionActionState(activeRole, permission),
-    [activeRole],
+    (permission: Permission): PermissionActionState => {
+      if (isOnChain) {
+        if (
+          onChainState.status === "loading" ||
+          (onChainState.status === "idle" && resolvedAddress)
+        ) {
+          return {
+            enabled: false,
+            reason:
+              "Loading your role from the on-chain RBAC contract. Permissions are disabled until role resolution completes.",
+          };
+        }
+        if (onChainState.status === "error") {
+          return {
+            enabled: false,
+            reason: `Unable to load your on-chain role (${onChainState.error}). Permissions are disabled until role resolution succeeds.`,
+          };
+        }
+        if (!resolvedAddress) {
+          return {
+            enabled: false,
+            reason:
+              "Connect a wallet to resolve your on-chain RBAC role and permissions.",
+          };
+        }
+        return getPermissionActionState(onChainState.result.role, permission);
+      }
+      return getPermissionActionState(effectiveRole, permission);
+    },
+    [isOnChain, onChainState, resolvedAddress, effectiveRole],
   );
 
   const value = useMemo<PermissionsContextValue>(
     () => ({
-      role: activeRole,
+      role: effectiveRole,
       setRole,
       can,
       getActionState,
+      isLoading,
+      isOnChain,
+      roleSource: isOnChain ? "onchain" : "local",
+      roleError,
+      address: resolvedAddress,
+      networkId: resolvedNetworkId,
+      rbacContractId: resolvedContractId,
+      refreshRole,
     }),
-    [activeRole, setRole, can, getActionState],
+    [
+      effectiveRole,
+      setRole,
+      can,
+      getActionState,
+      isLoading,
+      isOnChain,
+      roleError,
+      resolvedAddress,
+      resolvedNetworkId,
+      resolvedContractId,
+      refreshRole,
+    ],
   );
 
   return (
@@ -113,6 +349,10 @@ export function usePermission(permission?: Permission): PermissionsContextValue 
     // no-op when outside provider
   }, []);
 
+  const fallbackRefreshRole = useCallback(() => {
+    // no-op when outside provider
+  }, []);
+
   const can = useCallback(
     (perm: Permission) => (ctx ? ctx.can(perm) : checkCan(activeRole, perm)),
     [ctx, activeRole],
@@ -141,6 +381,14 @@ export function usePermission(permission?: Permission): PermissionsContextValue 
     allowed: specificState.enabled,
     reason: specificState.reason,
     actionState: specificState,
+    isLoading: ctx?.isLoading ?? false,
+    isOnChain: ctx?.isOnChain ?? false,
+    roleSource: ctx?.roleSource ?? "local",
+    roleError: ctx?.roleError ?? null,
+    address: ctx?.address ?? null,
+    networkId: ctx?.networkId ?? "stellar",
+    rbacContractId: ctx?.rbacContractId ?? null,
+    refreshRole: ctx?.refreshRole ?? fallbackRefreshRole,
   };
 }
 
@@ -183,6 +431,8 @@ export interface CanProps {
  * - In `"disable"` mode (or when `disable` prop is set), keeps primary actions visible
  *   but disables them with an explanatory message (`reason`), consistent with
  *   `WalletActionState.reason`.
+ * - While an on-chain role is still loading, `can()` is `false` so `"disable"`
+ *   controls render disabled (never momentarily enabled).
  */
 export function Can({
   permission,
