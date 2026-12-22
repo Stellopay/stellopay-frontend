@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAccountSummary } from "@/hooks/useAccountSummary";
+import { FiatLine } from "@/components/dashboard/fiat-line";
 import TrustlineManager from "@/components/dashboard/trustline-manager";
 
 export default function AccountSummary() {
@@ -73,6 +74,10 @@ export default function AccountSummary() {
     {
       accountInfo: "Your Account Balance",
       amount: data.balance,
+      /** Asset code used to look up the fiat equivalent via the price oracle. */
+      assetCode: "XLM",
+      /** Raw spendable balance as a decimal string for price conversion. */
+      rawAmount: data.spendableBalance,
       image: "/copy-01.png",
       item: "Copy Address",
       address: data.walletAddress,
@@ -88,6 +93,8 @@ export default function AccountSummary() {
     {
       accountInfo: "Paid This Month",
       amount: data.paidThisMonth,
+      assetCode: null,
+      rawAmount: null,
       item: "ITEMS",
       address: String(data.paidThisMonthCount),
       accountImage: "/dollar-02.png",
@@ -97,6 +104,8 @@ export default function AccountSummary() {
     {
       accountInfo: "To be Paid",
       amount: data.toBePaid,
+      assetCode: null,
+      rawAmount: null,
       item: "ITEMS",
       address: String(data.toBePaidCount),
       accountImage: "/dollar-01.png",
@@ -151,6 +160,14 @@ export default function AccountSummary() {
               <div className="font-semibold text-2xl align-middle font-[Inter] mb-1 font-mono tabular-nums">
                 {info.amount}
               </div>
+              {info.assetCode && info.rawAmount && (
+                <div className="mb-1" data-testid="account-summary-fiat-line">
+                  <FiatLine
+                    amount={info.rawAmount}
+                    assetCode={info.assetCode}
+                  />
+                </div>
+              )}
               <p className="max-w-[16.4375rem] h-[17px] flex items-center font-medium text-xs align-middle font-[Inter] text-[#3B3B3B]">
                 {info.item} :
                 <span className="text-[#D8D8D8] cursor-pointer">

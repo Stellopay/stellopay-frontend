@@ -29,6 +29,14 @@ vi.mock("@/hooks/useAccountSummary", () => ({
   useAccountSummary: () => mockUseAccountSummary(),
 }));
 
+// Stub FiatLine so it renders predictably in unit tests without needing a
+// WalletProvider or live price oracle.
+vi.mock("@/components/dashboard/fiat-line", () => ({
+  FiatLine: ({ amount, assetCode }: { amount: string; assetCode: string }) => (
+    <span data-testid="fiat-line-stub" data-amount={amount} data-asset={assetCode}>
+      ≈ $1.23
+    </span>
+  ),
 vi.mock("@/context/wallet-context", () => ({
   useWallet: () => ({
     address: "GCUSTOMADDRESS",
@@ -122,5 +130,37 @@ describe("AccountSummary", () => {
     expect(
       screen.getByLabelText("1 trustline: USDC: 12.5"),
     ).toBeInTheDocument();
+  });
+
+  it("renders the fiat line under the account balance card", () => {
+    mockUseAccountSummary.mockReturnValue({
+      data: baseSummary,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<AccountSummary />);
+
+    // The stubbed FiatLine renders for the balance card (assetCode=XLM)
+    const fiatStub = screen.getByTestId("fiat-line-stub");
+    expect(fiatStub).toBeInTheDocument();
+    expect(fiatStub).toHaveAttribute("data-asset", "XLM");
+    expect(fiatStub).toHaveAttribute("data-amount", "10");
+  });
+
+  it("does not render a fiat line for the Paid This Month or To be Paid cards", () => {
+    mockUseAccountSummary.mockReturnValue({
+      data: baseSummary,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<AccountSummary />);
+
+    // Only one FiatLine stub should appear — only for the balance card
+    const stubs = screen.getAllByTestId("fiat-line-stub");
+    expect(stubs).toHaveLength(1);
   });
 });

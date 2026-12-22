@@ -536,6 +536,11 @@ export function useDirtyForm(isDirty: boolean): void {
   useDirtyGuardHook(isDirty);
 }
 
+/** Like `useWallet`, but returns `null` outside a provider (optional consumers). */
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
+}
+
 // Read the wallet context. Throws a clear error when called outside of a
 // WalletProvider, which is the contract the issue calls out explicitly.
 export function useWallet(): WalletContextValue {
@@ -546,6 +551,18 @@ export function useWallet(): WalletContextValue {
     );
   }
   return ctx;
+}
+
+/**
+ * Non-throwing wallet context accessor for providers/components that must
+ * remain renderable outside a WalletProvider (standalone settings tests,
+ * Server/Storybook-style previews). Returns `null` when no provider exists.
+ */
+// Optional wallet context read for components that are also rendered standalone
+// (e.g. settings panels in unit tests) and should degrade gracefully when no
+// WalletProvider is mounted.
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
 }
 
 // Truncate a Stellar address for display: GABC...F123. Kept here so every

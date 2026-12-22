@@ -1,21 +1,28 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../e2e/fixtures/test";
 
 test.describe("Analytics View Page", () => {
   test("renders analytics chart without errors", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+
     await page.goto("/analytics-view");
-    // Heading
+
+    // Heading rendered by the AnalyticsViews card.
     await expect(
       page.getByRole("heading", { name: /analytics views/i }),
     ).toBeVisible();
-    // Chart container should be present
-    const chart = page.getByLabel("Analytics chart");
-    // If no explicit testid, fallback to finding canvas or recharts container
-    const possibleChart = chart.first();
-    await expect(possibleChart).toBeVisible();
-    // Ensure no runtime errors captured in console
-    const errors = [] as string[];
-    page.on("pageerror", (err) => errors.push(err.message));
-    // After load, ensure no errors
+
+    // The date-range presets come from ClientAnalyticsView.
+    await expect(
+      page.getByRole("button", { name: "Select 30d date range" }),
+    ).toBeVisible();
+
+    // The chart itself is loaded via next/dynamic; wait for the recharts
+    // responsive container to mount instead of asserting a stale aria-label.
+    await expect(
+      page.locator(".recharts-responsive-container").first(),
+    ).toBeVisible({ timeout: 30_000 });
+
     await page.waitForLoadState("networkidle");
     expect(errors).toEqual([]);
   });

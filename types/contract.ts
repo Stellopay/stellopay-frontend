@@ -13,11 +13,18 @@ export const CONTRACT_FIELD_LIMITS = {
 export const CONTRACT_STATUSES = [
   "draft",
   "active",
+  "paused",
   "completed",
   "cancelled",
 ] as const;
 
-export const CONTRACT_ACTIONS = ["activate", "complete", "cancel"] as const;
+export const CONTRACT_ACTIONS = [
+  "activate",
+  "complete",
+  "pause",
+  "resume",
+  "cancel",
+] as const;
 
 export const RELEASE_CONDITIONS = [
   "manual",
@@ -215,6 +222,12 @@ export const contractSchema = contractDraftBaseSchema
     status: contractStatusSchema,
     createdAt: z.string(),
     updatedAt: z.string(),
+    onChainAgreementId: requiredText(64, "On-chain agreement id").optional(),
+    gracePeriodSeconds: z
+      .number()
+      .int("Grace period must be a whole number of seconds.")
+      .nonnegative("Grace period cannot be negative.")
+      .optional(),
   })
   .superRefine(refineContract);
 export type Contract = z.infer<typeof contractSchema>;

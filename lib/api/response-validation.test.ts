@@ -1,11 +1,15 @@
 import {
   ApiResponseValidationError,
   parseAccountSummary,
+  parseCursorPaginatedTransactions,
   parseHorizonAccount,
+  parseHorizonPaymentsPage,
+  parseHorizonTransaction,
   parseNotifications,
   parsePaginatedTransactions,
   parseStreamPayload,
 } from "./response-validation";
+import page1 from "@/lib/stellar/__fixtures__/horizon-payments-page-1.json";
 
 const transaction = {
   id: "tx-1", type: "Payment Sent", txId: "stellar-1", address: "GABC",
@@ -85,6 +89,8 @@ describe("API response validation", () => {
     ["a missing subentry count", { ...horizonAccount, subentry_count: undefined }],
   ])("rejects Horizon payloads with %s", (_label, payload) => {
     expect(() => parseHorizonAccount(payload)).toThrow(ApiResponseValidationError);
+  });
+
   it("validates optional transaction detail fields", () => {
     const details = {
       ...transaction,
@@ -101,5 +107,94 @@ describe("API response validation", () => {
       data: [{ ...details, tags: [42] }],
       total: 1, page: 1, pageSize: 1, totalPages: 1,
     })).toThrow(ApiResponseValidationError);
+  });
+
+  it("accepts a null cursor-pagination total from Horizon", () => {
+    const page = parseCursorPaginatedTransactions({
+      data: [transaction],
+      total: null,
+      nextCursor: "1004",
+      hasMore: true,
+    });
+    expect(page.total).toBeNull();
+    expect(page.nextCursor).toBe("1004");
+
+    expect(() =>
+      parseCursorPaginatedTransactions({
+        data: [transaction],
+        total: -1,
+        nextCursor: null,
+        hasMore: false,
+      }),
+    ).toThrow(ApiResponseValidationError);
+  });
+
+  it("validates Horizon payment pages and transactions", () => {
+    const parsed = parseHorizonPaymentsPage(page1);
+    expect(parsed._embedded.records).toHaveLength(4);
+    expect(parsed._embedded.records[0].type).toBe("payment");
+
+    const tx = parseHorizonTransaction({
+      id: "abc",
+      hash: "a".repeat(64),
+      successful: true,
+      created_at: "2026-12-15T12:00:00Z",
+      source_account: "GABC",
+      fee_charged: "100",
+      memo_type: "text",
+      memo: "hi",
+    });
+    expect(tx.fee_charged).toBe("100");
+  });
+
+  it.each([
+    [
+      "a payment missing its amount",
+      () =>
+        parseHorizonPaymentsPage({
+          _embedded: {
+            records: [
+              {
+                id: "1",
+                paging_token: "1",
+                type: "payment",
+                created_at: "2026-12-15T12:00:00Z",
+                transaction_hash: "a".repeat(64),
+                from: "GABC",
+                to: "GDEF",
+              },
+            ],
+          },
+        }),
+    ],
+    [
+      "an unsupported payment type",
+      () =>
+        parseHorizonPaymentsPage({
+          _embedded: {
+            records: [
+              {
+                id: "1",
+                paging_token: "1",
+                type: "offer",
+                created_at: "2026-12-15T12:00:00Z",
+                transaction_hash: "a".repeat(64),
+              },
+            ],
+          },
+        }),
+    ],
+    [
+      "a transaction with an invalid fee",
+      () =>
+        parseHorizonTransaction({
+          hash: "a".repeat(64),
+          created_at: "2026-12-15T12:00:00Z",
+          source_account: "GABC",
+          fee_charged: "1e7",
+        }),
+    ],
+  ])("rejects Horizon record with %s", (_label, parse) => {
+    expect(parse).toThrow(ApiResponseValidationError);
   });
 });
