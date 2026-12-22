@@ -184,7 +184,7 @@ async function assertDarkClassApplied(page: Page): Promise<void> {
 // Test suite — full-page screenshots at desktop width
 // ---------------------------------------------------------------------------
 
-test.describe("Dark-mode screenshot audit — desktop (1280 × 800)", () => {
+test.describe("@visual Dark-mode screenshot audit — desktop (1280 × 800)", () => {
   // Use a single desktop viewport for the primary screenshot pass so the
   // artefacts are easy to compare side-by-side.
   test.use({ viewport: { width: 1280, height: 800 } });
@@ -233,7 +233,7 @@ test.describe("Dark-mode screenshot audit — desktop (1280 × 800)", () => {
 // Test suite — responsive viewports
 // ---------------------------------------------------------------------------
 
-test.describe("Dark-mode screenshot audit — responsive breakpoints", () => {
+test.describe("@visual Dark-mode screenshot audit — responsive breakpoints", () => {
   for (const vp of VIEWPORTS) {
     test.describe(`viewport ${vp.label} (${vp.width}×${vp.height})`, () => {
       test.use({ viewport: { width: vp.width, height: vp.height } });
@@ -273,7 +273,7 @@ test.describe("Dark-mode screenshot audit — responsive breakpoints", () => {
 // Test suite — dark / light parity check
 // ---------------------------------------------------------------------------
 
-test.describe("Dark-mode screenshot audit — dark/light parity", () => {
+test.describe("@visual Dark-mode screenshot audit — dark/light parity", () => {
   /**
    * This suite verifies two things that are easy to miss in a pure dark-mode
    * pass:

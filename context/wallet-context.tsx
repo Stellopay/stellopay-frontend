@@ -41,12 +41,11 @@ import {
   DirtyGuardProvider,
   useDirtyGuard as useDirtyGuardContext,
 } from "@/context/dirty-guard-context";
-import { useDirtyGuard as useDirtyGuardHook } from "@/hooks/useDirtyGuard";
 
 export const SUPPORTED_NETWORKS: Network[] = [
-  { id: "stellar", name: "Stellar" },
-  { id: "testnet", name: "Testnet" },
-  { id: "futurenet", name: "Futurenet" },
+  { id: "stellar", name: "Stellar", passphrase: "Public Global Stellar Network ; September 2015" },
+  { id: "testnet", name: "Testnet", passphrase: "Test SDF Network ; September 2015" },
+  { id: "futurenet", name: "Futurenet", passphrase: "Test SDF Future Network ; October 2022" },
 ];
 
 export const DEFAULT_NETWORK: Network = SUPPORTED_NETWORKS[0];
@@ -536,6 +535,11 @@ export function useDirtyForm(isDirty: boolean): void {
   useDirtyGuardHook(isDirty);
 }
 
+/** Like `useWallet`, but returns `null` outside a provider (optional consumers). */
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
+}
+
 // Read the wallet context. Throws a clear error when called outside of a
 // WalletProvider, which is the contract the issue calls out explicitly.
 export function useWallet(): WalletContextValue {
@@ -546,6 +550,18 @@ export function useWallet(): WalletContextValue {
     );
   }
   return ctx;
+}
+
+/**
+ * Non-throwing wallet context accessor for providers/components that must
+ * remain renderable outside a WalletProvider (standalone settings tests,
+ * Server/Storybook-style previews). Returns `null` when no provider exists.
+ */
+// Optional wallet context read for components that are also rendered standalone
+// (e.g. settings panels in unit tests) and should degrade gracefully when no
+// WalletProvider is mounted.
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
 }
 
 // Truncate a Stellar address for display: GABC...F123. Kept here so every

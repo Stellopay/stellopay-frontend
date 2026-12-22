@@ -156,6 +156,8 @@ export function formatXlmAmount(amount: string): string {
 export interface HorizonAccount {
   id: string;
   accountId: string;
+  /** Current account sequence number as a decimal string (required for building transactions). */
+  sequence?: string;
   subentryCount: number;
   balances: AccountBalance[];
   trustlines: AccountBalance[];
@@ -184,6 +186,7 @@ function toHorizonAccount(raw: RawHorizonAccount): HorizonAccount {
   return {
     id: raw.id,
     accountId: raw.account_id,
+    sequence: raw.sequence ?? "0",
     subentryCount: raw.subentry_count,
     balances,
     trustlines: balances.filter((balance) => balance.assetType !== "native"),

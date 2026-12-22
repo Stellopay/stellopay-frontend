@@ -3,14 +3,21 @@ import {
   can,
   canChangeMemberRole,
   canRemoveMember,
+  CONTRACT_ROLE_TO_TEAM_ROLE,
   countOwners,
   getPermissionActionState,
   isLastOwner,
+  mapContractRoleToTeamRole,
+  mapContractRolesToTeamRole,
   PERMISSION_MATRIX,
   PERMISSIONS,
+  resolveOnChainTeamRole,
   ROLES,
+  TEAM_ROLE_TO_CONTRACT_ROLE,
+  teamRoleToContractRole,
   validateInviteEmail,
 } from "./permissions";
+import type { ContractRole } from "@/lib/soroban/rbac";
 import type { PendingInvite, TeamMember } from "@/types/team";
 
 const sampleMembers: TeamMember[] = [
@@ -232,6 +239,85 @@ describe("lib/permissions — last-Owner protection", () => {
       "Admin",
     );
     expect(result.enabled).toBe(true);
+  });
+});
+
+describe("lib/permissions — on-chain RBAC role mapping", () => {
+  it("maps every contract Role enum value to an app TeamRole", () => {
+    const expected: Record<ContractRole, "Owner" | "Admin" | "Finance" | "Viewer"> = {
+      Admin: "Admin",
+      Employer: "Finance",
+      Employee: "Viewer",
+      Arbiter: "Viewer",
+    };
+
+    for (const [role, appRole] of Object.entries(expected) as Array<
+      [ContractRole, "Owner" | "Admin" | "Finance" | "Viewer"]
+    >) {
+      expect(mapContractRoleToTeamRole(role)).toBe(appRole);
+    }
+    expect(CONTRACT_ROLE_TO_TEAM_ROLE).toEqual(expected);
+  });
+
+  it("resolves the contract owner() address to Owner with highest precedence", () => {
+    expect(
+      resolveOnChainTeamRole({
+        roles: ["Admin"],
+        owner: "GOWNER",
+        address: "GOWNER",
+      }),
+    ).toBe("Owner");
+    expect(
+      resolveOnChainTeamRole({
+        roles: [],
+        owner: "GOWNER",
+        address: "GOWNER",
+      }),
+    ).toBe("Owner");
+    expect(
+      resolveOnChainTeamRole({
+        roles: ["Admin", "Employer"],
+        owner: "GOWNER",
+        address: "GADMIN",
+      }),
+    ).toBe("Admin");
+  });
+
+  it("maps all four contract role combinations with precedence", () => {
+    expect(mapContractRolesToTeamRole(["Arbiter"])).toBe("Viewer");
+    expect(mapContractRolesToTeamRole(["Employee"])).toBe("Viewer");
+    expect(mapContractRolesToTeamRole(["Employer"])).toBe("Finance");
+    expect(mapContractRolesToTeamRole(["Admin"])).toBe("Admin");
+    expect(mapContractRolesToTeamRole(["Employee", "Arbiter"])).toBe("Viewer");
+    expect(mapContractRolesToTeamRole(["Employee", "Employer"])).toBe("Finance");
+    expect(mapContractRolesToTeamRole(["Employer", "Admin"])).toBe("Admin");
+  });
+
+  it("falls back to least-privilege Viewer when no roles are assigned", () => {
+    expect(mapContractRolesToTeamRole([])).toBe("Viewer");
+    expect(
+      resolveOnChainTeamRole({
+        roles: [],
+        owner: "GOWNER",
+        address: "GOTHER",
+      }),
+    ).toBe("Viewer");
+    expect(
+      resolveOnChainTeamRole({ roles: [], owner: null, address: null }),
+    ).toBe("Viewer");
+  });
+
+  it("maps app roles back to contract roles for grants", () => {
+    expect(TEAM_ROLE_TO_CONTRACT_ROLE).toEqual({
+      Owner: "Admin",
+      Admin: "Admin",
+      Finance: "Employer",
+      Viewer: "Employee",
+    });
+    expect(teamRoleToContractRole("Owner")).toBe("Admin");
+    expect(teamRoleToContractRole("Admin")).toBe("Admin");
+    expect(teamRoleToContractRole("Finance")).toBe("Employer");
+    expect(teamRoleToContractRole("Viewer")).toBe("Employee");
   });
 });
 

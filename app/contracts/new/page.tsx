@@ -25,6 +25,7 @@ import {
 } from "@/types/contract";
 import { formatMinorUnits, parseMoneyToMinorUnits } from "@/utils/moneyUtils";
 import { cn } from "@/utils/commonUtils";
+import { useContractWriteGuard } from "@/hooks/useContractWriteGuard";
 import {
   assetContractId,
   PayrollError,
@@ -90,6 +91,11 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   );
 }
 
+export default function NewContractPage() {
+  const router = useRouter();
+  const { address, network } = useWallet();
+  const writeGuard = useContractWriteGuard();
+  const account = createAccountScope(network.id, address);
 /** Mode switch for the contract wizard. */
 export type WizardMode = "classic" | "time-based";
 
@@ -211,6 +217,13 @@ function useClassicForm(
     );
   };
 
+  const submit = (formValues: ContractWizardValues) => {
+    if (writeGuard.disabled) {
+      setStepError(
+        writeGuard.reason ?? "Contract writes are disabled.",
+      );
+      return;
+    }
   const submit = async (formValues: ContractWizardValues) => {
     const parsed = contractWizardSchema.safeParse(formValues);
     if (!parsed.success) {
@@ -1203,6 +1216,37 @@ export default function NewContractPage() {
                 <Link href="/contracts">Cancel</Link>
               </Button>
             </div>
+          </section>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          {stepIndex > 0 && (
+            <Button type="button" variant="outline" onClick={handleBack}>
+              Back
+            </Button>
+          )}
+          {stepIndex < STEPS.length - 1 ? (
+            <Button
+              type="button"
+              onClick={() => void handleNext()}
+              disabled={stepIndex === 2 && totalMismatch}
+            >
+              Continue
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              disabled={writeGuard.disabled}
+              title={writeGuard.reason ?? undefined}
+            >
+              Create draft contract
+            </Button>
+          )}
+          <Button type="button" variant="ghost" asChild>
+            <Link href="/contracts">Cancel</Link>
+          </Button>
+        </div>
+      </form>
           </form>
         </>
       )}

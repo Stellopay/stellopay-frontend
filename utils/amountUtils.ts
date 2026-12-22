@@ -234,6 +234,52 @@ export function subtractAmounts(a: string, b: string): string {
   return formatStroopsToAmount(parsedA.stroops - parsedB.stroops);
 }
 
+/** Basis points in 100% (100 bps = 1%). */
+export const BPS_DENOMINATOR = BigInt(10_000);
+
+/**
+ * Applies a slippage tolerance to a quoted Stellar amount using exact bigint
+ * stroop math. `"min"` floors (destination minimum for strict-send) and
+ * `"max"` ceils (send maximum for strict-receive).
+ */
+export function applySlippage(
+  amount: string,
+  slippageBps: number,
+  direction: "min" | "max" = "min",
+): string {
+  if (
+    !Number.isInteger(slippageBps) ||
+    slippageBps < 0 ||
+    slippageBps > 10_000
+  ) {
+    throw new RangeError("slippageBps must be an integer between 0 and 10000.");
+  }
+  if (direction !== "min" && direction !== "max") {
+    throw new RangeError('direction must be "min" or "max".');
+  }
+
+  const parsed = parseAmountToStroops(amount, { allowZero: true });
+  if (!parsed.ok) {
+    throw new Error(`Invalid amount "${amount}": ${parsed.message}`);
+  }
+
+  const bps = BigInt(slippageBps);
+  let adjusted: bigint;
+  if (direction === "min") {
+    adjusted = (parsed.stroops * (BPS_DENOMINATOR - bps)) / BPS_DENOMINATOR;
+  } else {
+    const numerator = parsed.stroops * (BPS_DENOMINATOR + bps);
+    adjusted =
+      (numerator + BPS_DENOMINATOR - BigInt(1)) / BPS_DENOMINATOR;
+  }
+
+  if (adjusted > MAX_INT64_STROOPS) {
+    throw new RangeError("Amount exceeds the maximum Stellar asset limit.");
+  }
+
+  return formatStroopsToAmount(adjusted);
+}
+
 export interface SpendableCheckParams {
   /** User-entered amount to send (decimal string). */
   amount: string;

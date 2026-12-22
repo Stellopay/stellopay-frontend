@@ -7,7 +7,8 @@
  * Status derivation:
  * - Pending: Default status for new requests
  * - Expired: Requests past their expiry date
- * - Paid: Manually marked as paid (until Horizon streaming is implemented)
+ * - Partially Paid: An incoming Horizon payment covered less than the requested amount
+ * - Paid: Manually marked as paid or matched to an incoming Horizon payment
  */
 
 "use client";
@@ -17,7 +18,7 @@ import React, { createContext, useContext, useCallback, useEffect, useState, use
 /**
  * Status of a payment request.
  */
-export type RequestStatus = "Pending" | "Paid" | "Expired";
+export type RequestStatus = "Pending" | "Partially Paid" | "Paid" | "Expired";
 
 /**
  * A payment request for receiving funds via SEP-0007 URI.
@@ -49,6 +50,10 @@ export interface PaymentRequest {
   expiresAt?: string;
   /** ISO timestamp when the request was marked as paid (optional). */
   paidAt?: string;
+  /** Hash of the Stellar transaction that matched this request (optional). */
+  txHash?: string;
+  /** Amount received in the request asset, as a decimal string (optional). */
+  paidAmount?: string;
 }
 
 /**
@@ -78,8 +83,12 @@ interface RequestsContextValue {
   requests: PaymentRequest[];
   /** Add a new payment request. */
   addRequest: (params: CreatePaymentRequestParams & { uri: string }) => PaymentRequest;
-  /** Update the status of a payment request. */
-  updateRequestStatus: (id: string, status: RequestStatus) => void;
+  /** Update the status of a payment request, optionally recording payment details. */
+  updateRequestStatus: (
+    id: string,
+    status: RequestStatus,
+    payment?: { txHash?: string; paidAt?: string; paidAmount?: string },
+  ) => void;
   /** Delete a payment request. */
   deleteRequest: (id: string) => void;
   /** Get a single request by ID. */
@@ -205,19 +214,31 @@ export const RequestsProvider: React.FC<RequestsProviderProps> = ({ children }) 
     return newRequest;
   }, []);
 
-  const updateRequestStatus = useCallback((id: string, status: RequestStatus) => {
-    setRequests((prev) =>
-      prev.map((req) =>
-        req.id === id
-          ? {
-              ...req,
-              status,
-              paidAt: status === "Paid" ? new Date().toISOString() : req.paidAt,
-            }
-          : req,
-      ),
-    );
-  }, []);
+  const updateRequestStatus = useCallback(
+    (
+      id: string,
+      status: RequestStatus,
+      payment?: { txHash?: string; paidAt?: string; paidAmount?: string },
+    ) => {
+      const isPaid = status === "Paid" || status === "Partially Paid";
+      setRequests((prev) =>
+        prev.map((req) =>
+          req.id === id
+            ? {
+                ...req,
+                status,
+                paidAt: isPaid
+                  ? (payment?.paidAt ?? new Date().toISOString())
+                  : req.paidAt,
+                txHash: payment?.txHash ?? req.txHash,
+                paidAmount: payment?.paidAmount ?? req.paidAmount,
+              }
+            : req,
+        ),
+      );
+    },
+    [],
+  );
 
   const deleteRequest = useCallback((id: string) => {
     setRequests((prev) => prev.filter((req) => req.id !== id));
