@@ -1,5 +1,17 @@
 import type { Contract, ContractDraft } from "@/types/contract";
 import { contractDraftSchema, contractSchema } from "@/types/contract";
+/**
+ * lib/contracts-store.ts
+ *
+ * Provides typed load/save helpers for contract drafts, stored in
+ * localStorage per account scope.
+ *
+ * Key pattern: stellopay.contracts.<scope>
+ *
+ * @module contracts-store
+ */
+
+import { z } from "zod";
 import { safeStorage } from "@/utils/safeStorage";
 import {
   ContractStateError,
@@ -9,27 +21,54 @@ import type { ContractAction } from "@/types/contract";
 
 export const CONTRACTS_STORAGE_KEY_PREFIX = "stellopay.contracts";
 export const CONTRACTS_STORAGE_VERSION = 1;
+// ---------------------------------------------------------------------------
+// Schema
+// ---------------------------------------------------------------------------
 
 export type ContractsStoreErrorCode =
   | "INVALID_CONTRACT"
   | "NOT_FOUND"
   | "INVALID_STATE"
   | "STORAGE_WRITE_FAILED";
+export const contractSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  counterparty: z.string().optional(),
+  amount: z.number().finite().optional(),
+  currency: z.string().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  status: z.enum(["draft", "review", "active", "expired", "terminated"]),
+  body: z.string().optional(),
+  createdAt: z.string().min(1),
+  updatedAt: z.string().min(1),
+});
 
 export class ContractsStoreError extends Error {
   readonly code: ContractsStoreErrorCode;
+export type Contract = z.infer<typeof contractSchema>;
 
   constructor(code: ContractsStoreErrorCode, message: string) {
     super(message);
     this.name = "ContractsStoreError";
     this.code = code;
   }
+// ---------------------------------------------------------------------------
+// Storage key
+// ---------------------------------------------------------------------------
+
+/** Returns the localStorage key for a given account scope. */
+export function contractsKey(scope: string): string {
+  return `stellopay.contracts.${scope}`;
 }
 
 interface ContractsEnvelope {
   version: number;
   contracts: Contract[];
 }
+// ---------------------------------------------------------------------------
+// Public helpers
+// ---------------------------------------------------------------------------
 
 export function getContractsStorageKey(
   account: string | null | undefined,
@@ -53,6 +92,16 @@ function parseContracts(value: unknown): Contract[] {
 
 export function loadContracts(account: string | null | undefined): Contract[] {
   const raw = safeStorage.getItem(getContractsStorageKey(account));
+/**
+ * Loads and validates all contract drafts for the given scope.
+ *
+ * Records that fail schema validation are silently dropped so a corrupted
+ * entry can never block the whole list.
+ *
+ * @returns An array of valid {@link Contract} objects, possibly empty.
+ */
+export function loadContracts(scope: string): Contract[] {
+  const raw = safeStorage.getItem(contractsKey(scope));
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -63,8 +112,14 @@ export function loadContracts(account: string | null | undefined): Contract[] {
       (parsed as ContractsEnvelope).version !== CONTRACTS_STORAGE_VERSION
     ) {
       return [];
+    if (!Array.isArray(parsed)) return [];
+    const result: Contract[] = [];
+    for (const item of parsed) {
+      const r = contractSchema.safeParse(item);
+      if (r.success) result.push(r.data);
     }
     return parseContracts(parsed);
+    return result;
   } catch {
     return [];
   }
@@ -82,6 +137,13 @@ export function saveContracts(
     getContractsStorageKey(account),
     JSON.stringify(envelope),
   );
+/**
+ * Persists the contract drafts list for the given scope.
+ *
+ * @returns `true` when the write succeeded, `false` when localStorage refused.
+ */
+export function saveContracts(scope: string, contracts: Contract[]): boolean {
+  return safeStorage.setItem(contractsKey(scope), JSON.stringify(contracts));
 }
 
 function makeId(): string {

@@ -4,20 +4,42 @@
  * and strict runtime validation.
  */
 
+import type { Network } from "@/types/wallet";
 import { isValidStellarAddress } from "@/utils/stellarAddress";
 import {
   checkSpendableBalance,
+  compareAmounts,
   DEFAULT_BASE_FEE_XLM,
   DEFAULT_MIN_XLM_RESERVE,
+  formatStroopsToAmount,
   parseAmountToStroops,
 } from "@/utils/amountUtils";
+import {
+  getAccount,
+  HorizonAccountNotFoundError,
+  HorizonApiError,
+  isHorizonNetworkId,
+  type HorizonAccount,
+} from "@/lib/stellar/horizon";
+import {
+  buildPaymentTransaction,
+  fetchBaseFee,
+  getNetworkPassphrase,
+  HorizonSubmissionError,
+  isBadSequenceError,
+  mapHorizonResultCodes,
+  submitSignedTransaction,
+  type HorizonTransactionResult,
+} from "@/lib/stellar/payments";
+import { signFreighterTransaction } from "@/lib/stellar/freighter";
+import { ApiResponseValidationError } from "@/lib/api/response-validation";
 
 export interface AccountAssetBalance {
   /** Asset code, e.g. `"USDC"` or `"XLM"`. */
   code: string;
   /** Human-readable asset name. */
   name: string;
-  /** Issuer display label or `"native"` for XLM. */
+  /** Issuer Stellar G-address for issued assets, or `"native"` for XLM. */
   issuer: string;
   /** Exact decimal string balance (up to 7 decimal places). */
   balance: string;
@@ -57,6 +79,8 @@ export interface CreatePaymentInput {
   slippageBps?: number;
   /** Optional transaction memo (up to 28 characters for Stellar text memo). */
   memo?: string;
+  /** Optional issuer G-address for non-native assets; resolved from sender balances when omitted. */
+  assetIssuer?: string;
   /** Active Stellar network identifier (e.g. `"stellar"`, `"testnet"`). */
   networkId: string;
 }
@@ -80,6 +104,8 @@ export interface CreatePaymentResult {
   destinationAmount?: string;
   /** Network fee in XLM. */
   feeXlm: string;
+  /** Stellar ledger in which a real transaction was included. */
+  ledger?: number;
   /** Optional memo attached to the payment. */
   memo?: string;
   /** Active network id. */
@@ -137,7 +163,19 @@ export type PaymentErrorCode =
   | "self_payment"
   | "insufficient_balance"
   | "reserve_breach"
-  | "network";
+  | "network"
+  | "op_underfunded"
+  | "op_no_trust"
+  | "op_no_destination"
+  | "op_not_authorized"
+  | "op_src_no_trust"
+  | "op_low_reserve"
+  | "op_malformed"
+  | "tx_insufficient_fee"
+  | "tx_bad_seq"
+  | "tx_bad_auth"
+  | "tx_too_late"
+  | "tx_too_early";
 
 export class PaymentApiError extends Error {
   readonly code: PaymentErrorCode;
@@ -147,6 +185,139 @@ export class PaymentApiError extends Error {
     this.name = "PaymentApiError";
     this.code = code;
   }
+}
+
+/** Explicit opt-out used for demos, unit tests, and e2e; live Horizon is the default. */
+export function isMockPaymentsEnabled(): boolean {
+  return (
+    process.env.NEXT_PUBLIC_PAYMENTS_MOCK?.trim().toLowerCase() === "true"
+  );
+}
+
+const KNOWN_ASSET_NAMES: Record<string, string> = {
+  XLM: "Stellar Lumens",
+  USDC: "USD Coin",
+  EURC: "Euro Coin",
+};
+
+/**
+ * Converts a validated Horizon account response into the wizard's balance
+ * model, preserving real issuer addresses for non-native assets.
+ */
+export function mapHorizonAccountToAssetBalances(
+  account: HorizonAccount,
+): AccountAssetBalance[] {
+  return account.balances
+    .filter(
+      (balance) =>
+        balance.assetType === "native" ||
+        balance.assetType === "credit_alphanum4" ||
+        balance.assetType === "credit_alphanum12",
+    )
+    .map((balance) => {
+      const isNative =
+        balance.assetType === "native" ||
+        balance.assetCode.toUpperCase() === "XLM";
+      const code = isNative ? "XLM" : balance.assetCode.toUpperCase();
+      return {
+        code,
+        name: KNOWN_ASSET_NAMES[code] ?? code,
+        issuer: isNative ? "native" : (balance.assetIssuer ?? ""),
+        balance: balance.balance,
+        minReserve: isNative ? DEFAULT_MIN_XLM_RESERVE : "0",
+      };
+    });
+}
+
+interface ValidatedPaymentInput {
+  normalizedSender: string;
+  normalizedRecipient: string;
+  normalizedAssetCode: string;
+  normalizedMemo?: string;
+  parsedAmount: { normalized: string; stroops: bigint };
+}
+
+function validatePaymentInput(input: CreatePaymentInput): ValidatedPaymentInput {
+  const normalizedSender = input.senderAddress?.trim().toUpperCase() ?? "";
+  const normalizedRecipient = input.recipient?.trim().toUpperCase() ?? "";
+
+  if (!isValidStellarAddress(normalizedSender)) {
+    throw new PaymentApiError(
+      "A valid connected sender wallet address is required.",
+      "validation",
+    );
+  }
+
+  if (!isValidStellarAddress(normalizedRecipient)) {
+    throw new PaymentApiError(
+      "Enter a valid Stellar address (public G... or muxed M...). Secret keys are not allowed.",
+      "validation",
+    );
+  }
+
+  if (normalizedSender === normalizedRecipient) {
+    throw new PaymentApiError(
+      "You cannot send a payment to your own connected wallet address.",
+      "self_payment",
+    );
+  }
+
+  const parsedAmount = parseAmountToStroops(input.amount, { allowZero: false });
+  if (!parsedAmount.ok) {
+    throw new PaymentApiError(parsedAmount.message, "validation");
+  }
+
+  const normalizedMemo = input.memo?.trim();
+  if (normalizedMemo && normalizedMemo.length > 28) {
+    throw new PaymentApiError(
+      "Memo cannot exceed 28 characters.",
+      "validation",
+    );
+  }
+
+  const normalizedAssetCode = input.assetCode?.trim().toUpperCase() ?? "";
+  if (!normalizedAssetCode) {
+    throw new PaymentApiError("Select an asset to send.", "validation");
+  }
+
+  return {
+    normalizedSender,
+    normalizedRecipient,
+    normalizedAssetCode,
+    ...(normalizedMemo ? { normalizedMemo } : {}),
+    parsedAmount,
+  };
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  if (error instanceof DOMException && error.name === "AbortError") return true;
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function toPaymentNetworkError(error: unknown, fallback: string): Error {
+  if (isAbortError(error)) return error as Error;
+  if (error instanceof PaymentApiError) return error;
+  if (error instanceof HorizonApiError) {
+    return new PaymentApiError(error.message, "network");
+  }
+  if (error instanceof ApiResponseValidationError) {
+    return new PaymentApiError(error.message, "network");
+  }
+  if (error instanceof HorizonSubmissionError) {
+    const hasResultCodes =
+      Boolean(error.resultCodes.transaction) ||
+      Boolean(error.resultCodes.operations?.length);
+    if (!hasResultCodes) {
+      return new PaymentApiError(error.message || fallback, "network");
+    }
+    const mapped = mapHorizonResultCodes(error.resultCodes);
+    return new PaymentApiError(mapped.message, mapped.code);
+  }
+  if (error instanceof Error) {
+    return new PaymentApiError(error.message || fallback, "network");
+  }
+  return new PaymentApiError(fallback, "network");
 }
 
 /**
@@ -361,6 +532,268 @@ export async function createPayment(
     feeXlm: DEFAULT_BASE_FEE_XLM,
     ...(input.memo?.trim() ? { memo: input.memo.trim() } : {}),
     networkId: input.networkId || "stellar",
+    createdAt: new Date().toISOString(),
+    status: "Completed",
+  };
+}
+
+/**
+ * Submits a real Stellar payment: validates input, loads sender/recipient
+ * state from Horizon, builds a transaction with the current fee_stats base
+ * fee and a 5-minute timeout, signs it with Freighter, and POSTs it to Horizon.
+ *
+ * Retries exactly once on `tx_bad_seq` after refreshing the sender sequence.
+ * Horizon `result_codes` are mapped to typed `PaymentApiError` codes.
+ */
+export async function submitPayment(
+  input: CreatePaymentInput,
+  signalOrOptions?: AbortSignal | CreatePaymentOptions,
+): Promise<CreatePaymentResult> {
+  const options: CreatePaymentOptions =
+    signalOrOptions && "aborted" in signalOrOptions
+      ? { signal: signalOrOptions }
+      : (signalOrOptions ?? {});
+  const { signal, balances = [] } = options;
+
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  const {
+    normalizedSender,
+    normalizedRecipient,
+    normalizedAssetCode,
+    normalizedMemo,
+    parsedAmount,
+  } = validatePaymentInput(input);
+
+  const networkId = (input.networkId || "stellar").trim().toLowerCase();
+  if (!isHorizonNetworkId(networkId)) {
+    throw new PaymentApiError(
+      `Payments are not supported on network "${input.networkId}".`,
+      "validation",
+    );
+  }
+
+  const network: Network = { id: networkId, name: networkId };
+  const networkPassphrase = getNetworkPassphrase(networkId);
+  const isNative = normalizedAssetCode === "XLM";
+
+  let senderAccount: HorizonAccount;
+  try {
+    senderAccount = await getAccount(normalizedSender, network, signal);
+  } catch (error) {
+    if (error instanceof HorizonAccountNotFoundError) {
+      throw new PaymentApiError(
+        "The connected sender account is not funded on this network.",
+        "validation",
+      );
+    }
+    throw toPaymentNetworkError(
+      error,
+      "Could not load the sender account from Stellar.",
+    );
+  }
+
+  let assetIssuer: string | undefined;
+  if (!isNative) {
+    const explicitIssuer = input.assetIssuer?.trim().toUpperCase();
+    if (explicitIssuer) {
+      if (
+        !explicitIssuer.startsWith("G") ||
+        !isValidStellarAddress(explicitIssuer)
+      ) {
+        throw new PaymentApiError(
+          `A valid issuer address is required for ${normalizedAssetCode}.`,
+          "validation",
+        );
+      }
+      assetIssuer = explicitIssuer;
+    } else {
+      const suppliedBalance = balances.find(
+        (balance) =>
+          balance.code.toUpperCase() === normalizedAssetCode &&
+          balance.issuer?.startsWith("G") &&
+          isValidStellarAddress(balance.issuer),
+      );
+
+      if (suppliedBalance) {
+        assetIssuer = suppliedBalance.issuer.toUpperCase();
+      } else {
+        const horizonBalance = senderAccount.balances.find(
+          (balance) =>
+            balance.assetType !== "native" &&
+            balance.assetCode.toUpperCase() === normalizedAssetCode &&
+            typeof balance.assetIssuer === "string" &&
+            balance.assetIssuer.length > 0,
+        );
+        if (!horizonBalance?.assetIssuer) {
+          throw new PaymentApiError(
+            `Unsupported or unavailable asset: ${input.assetCode}.`,
+            "validation",
+          );
+        }
+        assetIssuer = horizonBalance.assetIssuer.toUpperCase();
+      }
+    }
+  }
+
+  let recipientAccount: HorizonAccount | null;
+  try {
+    recipientAccount = await getAccount(normalizedRecipient, network, signal);
+  } catch (error) {
+    if (error instanceof HorizonAccountNotFoundError) {
+      recipientAccount = null;
+    } else {
+      throw toPaymentNetworkError(
+        error,
+        "Could not load the recipient account from Stellar.",
+      );
+    }
+  }
+
+  let isCreateAccount = false;
+  if (!recipientAccount) {
+    if (!isNative) {
+      throw new PaymentApiError(
+        `Cannot send ${normalizedAssetCode} to an unfunded Stellar account. The recipient must be funded with at least 1 XLM and add a trustline first.`,
+        "validation",
+      );
+    }
+    if (compareAmounts(parsedAmount.normalized, "1") < 0) {
+      throw new PaymentApiError(
+        "Sending to an unfunded account requires at least 1 XLM.",
+        "validation",
+      );
+    }
+    isCreateAccount = true;
+  } else if (!isNative) {
+    const hasTrustline = recipientAccount.trustlines.some(
+      (trustline) =>
+        trustline.assetCode.toUpperCase() === normalizedAssetCode &&
+        trustline.assetIssuer?.toUpperCase() === assetIssuer,
+    );
+    if (!hasTrustline) {
+      throw new PaymentApiError(
+        `The recipient does not have a trustline for ${normalizedAssetCode}. Ask the recipient to add a trustline before sending.`,
+        "op_no_trust",
+      );
+    }
+  }
+
+  let baseFeeStroops: string;
+  try {
+    baseFeeStroops = await fetchBaseFee(networkId, signal);
+  } catch (error) {
+    throw toPaymentNetworkError(
+      error,
+      "Unable to fetch the current Stellar network fee.",
+    );
+  }
+
+  const signTransaction = async (
+    account: HorizonAccount,
+  ): Promise<string> => {
+    const transaction = buildPaymentTransaction({
+      sourceAddress: normalizedSender,
+      sequence: account.sequence || "0",
+      destination: normalizedRecipient,
+      assetCode: normalizedAssetCode,
+      ...(assetIssuer ? { assetIssuer } : {}),
+      amount: parsedAmount.normalized,
+      ...(normalizedMemo ? { memo: normalizedMemo } : {}),
+      baseFeeStroops,
+      networkPassphrase,
+      createAccount: isCreateAccount,
+    });
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    // Never log the XDR or returned signature.
+    const signedXdr = await signFreighterTransaction(
+      transaction.toXDR(),
+      networkPassphrase,
+      normalizedSender,
+    );
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    return signedXdr;
+  };
+
+  let activeSenderAccount = senderAccount;
+  let submitted: HorizonTransactionResult | null = null;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const signedXdr = await signTransaction(activeSenderAccount);
+    try {
+      submitted = await submitSignedTransaction({
+        signedXdr,
+        networkId,
+        signal,
+      });
+      break;
+    } catch (error) {
+      if (
+        attempt === 0 &&
+        error instanceof HorizonSubmissionError &&
+        isBadSequenceError(error)
+      ) {
+        try {
+          activeSenderAccount = await getAccount(
+            normalizedSender,
+            network,
+            signal,
+          );
+        } catch (refreshError) {
+          if (refreshError instanceof HorizonAccountNotFoundError) {
+            throw new PaymentApiError(
+              "The connected sender account is not funded on this network.",
+              "validation",
+            );
+          }
+          throw toPaymentNetworkError(
+            refreshError,
+            "Could not refresh the sender account sequence from Stellar.",
+          );
+        }
+        continue;
+      }
+      if (error instanceof HorizonSubmissionError) {
+        const hasResultCodes =
+          Boolean(error.resultCodes.transaction) ||
+          Boolean(error.resultCodes.operations?.length);
+        if (!hasResultCodes) {
+          throw new PaymentApiError(
+            error.message || "Payment submission failed.",
+            "network",
+          );
+        }
+        const mapped = mapHorizonResultCodes(error.resultCodes);
+        throw new PaymentApiError(mapped.message, mapped.code);
+      }
+      throw toPaymentNetworkError(error, "Payment submission failed.");
+    }
+  }
+
+  if (!submitted) {
+    throw new PaymentApiError("Payment submission failed.", "network");
+  }
+
+  const feeXlm = formatStroopsToAmount(BigInt(baseFeeStroops));
+  const idSuffix = submitted.hash.slice(0, 12);
+
+  return {
+    id: `pay-${idSuffix}`,
+    txHash: submitted.hash,
+    ledger: submitted.ledger,
+    recipient: normalizedRecipient,
+    senderAddress: normalizedSender,
+    assetCode: normalizedAssetCode,
+    amount: parsedAmount.normalized,
+    feeXlm,
+    ...(normalizedMemo ? { memo: normalizedMemo } : {}),
+    networkId,
     createdAt: new Date().toISOString(),
     status: "Completed",
   };

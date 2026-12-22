@@ -35,6 +35,7 @@ const summary = (walletAddress: string): AccountSummary => ({
   source: "horizon" as const,
   network: "test-network",
   nativeBalance: "2432.0000000",
+  subentryCount: 2,
   spendableBalance: "2431.0000000",
   isUnfunded: false,
   balances: [],

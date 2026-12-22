@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, FileText, Shield, UserRound, Users, Wallet } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Archive, Bell, FileText, Shield, UserRound, Wallet } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import SettingsHeader, {
   SettingsHeaderSection,
@@ -34,6 +36,7 @@ import AccountSection, {
 import NotificationsSection, {
   DEFAULT_NOTIFICATION_SETTINGS,
   countActiveNotifications,
+  migrateNotificationSettings,
 } from "./notifications-section";
 import SecurityTab, { DEFAULT_TWO_FACTOR_ENABLED } from "./security-tab";
 import TaxDocumentsSection, {
@@ -44,6 +47,7 @@ import TeamSection from "./team-section";
 import WalletsSection from "./wallets-section";
 import ApprovalThresholdsSection from "./approval-thresholds-section";
 import AuditLogTab from "./audit-log-tab";
+import WorkspaceBackupSection from "./workspace-backup-section";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { isShallowEqual } from "@/utils/objectUtils";
 
@@ -107,6 +111,10 @@ function buildSections(
       label: "Audit Log",
       description: "Security and account activity history.",
       badge: "Activity",
+      value: "backup",
+      label: "Backup",
+      description: "Export and import your local workspace data.",
+      badge: "Data",
     },
   ];
 }
@@ -156,8 +164,24 @@ export default function SettingsPageShell({
   const [savedNotificationSettings, setSavedNotificationSettings] = useState(
     DEFAULT_NOTIFICATION_SETTINGS,
   );
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("notification_preferences");
+      if (stored) {
+        const migrated = migrateNotificationSettings(JSON.parse(stored));
+        setNotificationSettings(migrated);
+        setSavedNotificationSettings(migrated);
+      }
+    } catch {
+      // Ignore parse errors or disabled storage
+    }
+  }, []);
+
   const hasUnsavedChanges =
     !isShallowEqual(profile, savedProfile) ||
+    JSON.stringify(notificationSettings) !==
+      JSON.stringify(savedNotificationSettings);
     !isShallowEqual(notificationSettings, savedNotificationSettings);
 
   const { confirmDiscard } = useUnsavedChangesGuard(hasUnsavedChanges);
@@ -318,6 +342,12 @@ export default function SettingsPageShell({
             value={statementCoverage}
             description="Tax summaries and statements stay available for export."
           />
+          <SummaryCard
+            icon={Archive}
+            label="Workspace backup"
+            value="Export / Import"
+            description="Download or restore a versioned JSON backup of local data."
+          />
         </section>
 
         <TabsContent value="account" className="mt-0">
@@ -369,6 +399,8 @@ export default function SettingsPageShell({
 
         <TabsContent value="audit" className="mt-0">
           <AuditLogTab highlightedSearchLabel={highlightedSearchLabel} />
+        <TabsContent value="backup" className="mt-0">
+          <WorkspaceBackupSection highlightedSearchLabel={highlightedSearchLabel} />
         </TabsContent>
       </div>
 

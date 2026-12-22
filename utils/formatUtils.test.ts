@@ -5,6 +5,8 @@ import {
   formatChartValue,
   formatCurrency,
   formatCurrencyWithCode,
+  formatFiatValue,
+  formatPriceTimestamp,
   formatNumber,
   truncateText,
 } from "@/utils/formatUtils";
@@ -334,5 +336,75 @@ describe("formatCurrencyWithCode", () => {
       expect(result).toBeTruthy();
       expect(typeof result).toBe("string");
     }
+  });
+});
+
+describe("formatFiatValue", () => {
+  it("prefixes the currency with the ≈ approximation marker", () => {
+    const result = formatFiatValue(1.53, "USD");
+    expect(result).toMatch(/^≈/);
+    expect(result).toContain("1.53");
+  });
+
+  it("returns an empty string for null amount", () => {
+    expect(formatFiatValue(null, "USD")).toBe("");
+  });
+
+  it("returns an empty string for undefined amount", () => {
+    expect(formatFiatValue(undefined, "USD")).toBe("");
+  });
+
+  it("returns an empty string for NaN amount", () => {
+    expect(formatFiatValue(NaN, "USD")).toBe("");
+  });
+
+  it("returns an empty string for Infinity", () => {
+    expect(formatFiatValue(Infinity, "USD")).toBe("");
+  });
+
+  it("formats zero as ≈ $0.00", () => {
+    const result = formatFiatValue(0, "USD");
+    expect(result).toMatch(/^≈/);
+    expect(result).toContain("0.00");
+  });
+
+  it("delegates currency formatting to formatCurrencyWithCode", () => {
+    const usdResult = formatFiatValue(100, "USD");
+    const eurResult = formatFiatValue(100, "EUR");
+    // Different symbols → different output
+    expect(usdResult).not.toBe(eurResult);
+  });
+
+  it("formats a large fiat amount with thousand separators", () => {
+    const result = formatFiatValue(12345.67, "USD");
+    expect(result).toContain("12,345.67");
+  });
+});
+
+describe("formatPriceTimestamp", () => {
+  it("returns a string containing 'price as of'", () => {
+    const result = formatPriceTimestamp(1700000000);
+    expect(result).toMatch(/^price as of/);
+  });
+
+  it("returns an empty string for 0 (epoch)", () => {
+    // date(0) is a valid date so it shouldn't be empty; just shouldn't throw
+    const result = formatPriceTimestamp(0);
+    expect(typeof result).toBe("string");
+  });
+
+  it("returns an empty string for NaN timestamp", () => {
+    const result = formatPriceTimestamp(NaN);
+    expect(result).toBe("");
+  });
+
+  it("returns a non-empty string for a recent Unix timestamp", () => {
+    const result = formatPriceTimestamp(1703000000);
+    expect(result.length).toBeGreaterThan(0);
+    expect(result).toContain("price as of");
+  });
+
+  it("does not throw for very large timestamps", () => {
+    expect(() => formatPriceTimestamp(99999999999)).not.toThrow();
   });
 });

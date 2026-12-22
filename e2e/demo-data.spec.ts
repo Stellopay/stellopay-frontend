@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures/test";
 
 test("landing page renders illustrative demo stats badge and config stats", async ({
   page,
@@ -35,15 +35,15 @@ test("security preferences renders placeholder recovery contacts", async ({
   await expect(page.getByText("Backup contact: +1 555 0100")).toBeVisible();
 });
 
-test("wallets section renders redacted placeholder addresses", async ({
+test("wallets section renders placeholder connected wallets", async ({
   page,
 }) => {
   await page.goto("/settings/preferences?section=wallets");
-  await expect(page.getByText("Demo Data").first()).toBeVisible();
   await expect(
-    page.getByText("Address: GB-REDACTED-DEMO-STELLAR-ADDRESS-XXXX"),
+    page.getByRole("heading", { name: /connected wallets/i }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Address: 0x-REDACTED-DEMO-STARKNET-ADDRESS-XXXX"),
-  ).toBeVisible();
+  await expect(page.getByText("Primary Treasury")).toBeVisible();
+  await expect(page.getByText("GAYO...3X92")).toBeVisible();
+  await expect(page.getByText("Secondary Operations")).toBeVisible();
+  await expect(page.getByText("GCBK...991A")).toBeVisible();
 });
