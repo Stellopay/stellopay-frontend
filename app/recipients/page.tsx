@@ -14,6 +14,7 @@ import {
   Tag as TagIcon,
   Mail,
   FileText,
+  QrCode,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +37,8 @@ import {
 import { truncateStellarAddress, isValidStellarAddress } from "@/utils/stellarAddress";
 import { copyToClipboard } from "@/utils/clipboardUtils";
 import { downloadCsvContent } from "@/utils/csvUtils";
+import { QrScannerDialog } from "@/components/common/qr-scanner-dialog";
+import type { QrScanResult } from "@/lib/qr-payload";
 
 export default function RecipientsPage() {
   const {
@@ -51,6 +54,7 @@ export default function RecipientsPage() {
 
   // Dialog State
   const [isFormDialogOpen, setIsFormDialogOpen] = useState(false);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [editingRecipient, setEditingRecipient] = useState<Recipient | null>(null);
 
   // Form Fields
@@ -94,6 +98,18 @@ export default function RecipientsPage() {
       setCopiedAddress(address);
       setTimeout(() => setCopiedAddress(null), 2000);
     }
+  };
+
+  const handleQrScan = (result: QrScanResult) => {
+    if (result.kind === "address") {
+      setFormAddress(result.address);
+      if (formErrors.address) setFormErrors((prev) => ({ ...prev, address: "" }));
+      return;
+    }
+    const { payment } = result;
+    setFormAddress(payment.destination);
+    if (payment.memo) setFormMemo(payment.memo);
+    if (formErrors.address) setFormErrors((prev) => ({ ...prev, address: "" }));
   };
 
   // Open Add Dialog
@@ -546,18 +562,29 @@ export default function RecipientsPage() {
                 <Label htmlFor="recipient-address">
                   Stellar Address <span className="text-red-500">*</span>
                 </Label>
-                <Input
-                  id="recipient-address"
-                  value={formAddress}
-                  onChange={(e) => {
-                    setFormAddress(e.target.value);
-                    if (formErrors.address) setFormErrors((prev) => ({ ...prev, address: "" }));
-                  }}
-                  placeholder="G... or M..."
-                  error={!!formErrors.address}
-                  aria-invalid={!!formErrors.address}
-                  aria-describedby={formErrors.address ? "address-error" : undefined}
-                />
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id="recipient-address"
+                    value={formAddress}
+                    onChange={(e) => {
+                      setFormAddress(e.target.value);
+                      if (formErrors.address) setFormErrors((prev) => ({ ...prev, address: "" }));
+                    }}
+                    placeholder="G... or M..."
+                    error={!!formErrors.address}
+                    aria-invalid={!!formErrors.address}
+                    aria-describedby={formErrors.address ? "address-error" : undefined}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="shrink-0 gap-2"
+                    onClick={() => setIsQrScannerOpen(true)}
+                  >
+                    <QrCode className="h-4 w-4" aria-hidden="true" />
+                    Scan QR
+                  </Button>
+                </div>
                 {formErrors.address && (
                   <p id="address-error" role="alert" className="text-xs text-red-500">
                     {formErrors.address}
@@ -706,6 +733,12 @@ export default function RecipientsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <QrScannerDialog
+        open={isQrScannerOpen}
+        onOpenChange={setIsQrScannerOpen}
+        onScan={handleQrScan}
+      />
     </div>
   );
 }

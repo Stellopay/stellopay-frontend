@@ -29,8 +29,6 @@ export const CSP_DIRECTIVES: string[] = [
   // Images may be data/blob for icons & avatars; nothing external besides self.
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  // Same-origin API + the Horizon hosts for every supported Stellar network.
-  "connect-src 'self' https://stellar.org https://horizon.stellar.org https://horizon-testnet.stellar.org https://horizon-futurenet.stellar.org https://soroban.stellar.org",
   // Same-origin API + supported Stellar network hosts only.
   "connect-src 'self' https://stellar.org https://horizon.stellar.org https://soroban.stellar.org https://horizon-testnet.stellar.org https://horizon-futurenet.stellar.org",
   // Reject all framing of this site (clickjacking defence).
@@ -59,7 +57,7 @@ export const X_CONTENT_TYPE_OPTIONS = "nosniff";
 export const X_XSS_PROTECTION = "1; mode=block";
 
 export const PERMISSIONS_POLICY =
-  "camera=(), microphone=(), geolocation=(), interest-cohort=()";
+  "camera=(self), microphone=(), geolocation=(), interest-cohort=()";
 
 /**
  * The exact static headers applied by Next.js `headers()`.
