@@ -3,7 +3,10 @@ import { invoiceSchema } from "@/types/invoice";
 import { safeStorage } from "@/utils/safeStorage";
 
 export const INVOICES_STORAGE_KEY_PREFIX = "stellopay.invoices";
-export const INVOICES_STORAGE_VERSION = 1;
+export const INVOICES_STORAGE_VERSION = 2;
+
+/** Oldest stored envelope version that can be migrated on load. */
+const MIGRATABLE_STORAGE_VERSIONS = new Set([1]);
 
 export type InvoiceStoreErrorCode =
   "INVALID_INVOICE" | "NOT_FOUND" | "INVALID_STATE" | "STORAGE_WRITE_FAILED";
@@ -32,6 +35,18 @@ export function getInvoicesStorageKey(
     : `${INVOICES_STORAGE_KEY_PREFIX}.default`;
 }
 
+/**
+ * Adds fields introduced after v1 without dropping any stored data.
+ * v1 invoices had no payTo, asset or referenceMemo fields.
+ */
+function migrateInvoice(candidate: unknown): unknown {
+  if (typeof candidate !== "object" || candidate === null) return candidate;
+  const record = candidate as Record<string, unknown>;
+  if (record.referenceMemo !== undefined) return record;
+  const number = typeof record.number === "string" ? record.number.trim() : "";
+  return number ? { ...record, referenceMemo: number } : record;
+}
+
 function parseInvoices(value: unknown): Invoice[] {
   const candidate = Array.isArray(value)
     ? value
@@ -40,7 +55,7 @@ function parseInvoices(value: unknown): Invoice[] {
       : null;
   if (!Array.isArray(candidate)) return [];
 
-  const result = invoiceSchema.array().safeParse(candidate);
+  const result = invoiceSchema.array().safeParse(candidate.map(migrateInvoice));
   return result.success ? [...result.data] : [];
 }
 
@@ -50,14 +65,23 @@ export function loadInvoices(account: string | null | undefined): Invoice[] {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed)) return parseInvoices(parsed);
+    if (typeof parsed !== "object" || parsed === null) return [];
+
+    const version = (parsed as InvoiceEnvelope).version;
+    if (version === INVOICES_STORAGE_VERSION) return parseInvoices(parsed);
+    if (!MIGRATABLE_STORAGE_VERSIONS.has(version)) return [];
+
+    const rawInvoices = (parsed as { invoices?: unknown }).invoices;
+    const migrated = parseInvoices(parsed);
+    // Upgrade the stored envelope only when every v1 record migrated cleanly.
     if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      (parsed as InvoiceEnvelope).version !== INVOICES_STORAGE_VERSION
+      Array.isArray(rawInvoices) &&
+      rawInvoices.length > 0 &&
+      migrated.length === rawInvoices.length
     ) {
-      return [];
+      saveInvoices(account, migrated);
     }
-    return parseInvoices(parsed);
+    return migrated;
   } catch {
     return [];
   }
@@ -131,10 +155,12 @@ export function createInvoice(
 ): Invoice {
   const existing = loadInvoices(account);
   const timestamp = now.toISOString();
+  const number = getNextInvoiceNumber(existing);
   const invoice = parseOrThrow({
     ...draft,
     id: makeId(),
-    number: getNextInvoiceNumber(existing),
+    number,
+    referenceMemo: draft.referenceMemo?.trim() || number,
     createdAt: timestamp,
     updatedAt: timestamp,
   });
@@ -196,6 +222,43 @@ export function setInvoiceStatus(
       status,
       updatedAt: current.toISOString(),
     }),
+    now,
+  );
+}
+
+export interface InvoicePaymentUpdate {
+  status: "paid" | "partially-paid";
+  txHash: string;
+  paidAt: string;
+  /** Amount received in the invoice asset, as a decimal string. */
+  receivedAmount: string;
+}
+
+/**
+ * Records a reconciled payment on an invoice. A full payment moves the
+ * invoice to "paid"; a partial payment keeps the stored "sent" status and
+ * stores the received amount so the display status becomes "partially paid".
+ */
+export function recordInvoicePayment(
+  account: string | null | undefined,
+  id: string,
+  payment: InvoicePaymentUpdate,
+  now: Date = new Date(),
+): Invoice {
+  return update(
+    account,
+    id,
+    (invoice, current) => {
+      if (invoice.status === "paid") return invoice;
+      return {
+        ...invoice,
+        status: payment.status === "paid" ? "paid" : invoice.status,
+        txHash: payment.txHash,
+        paidAt: payment.paidAt,
+        receivedAmount: payment.receivedAmount,
+        updatedAt: current.toISOString(),
+      };
+    },
     now,
   );
 }
