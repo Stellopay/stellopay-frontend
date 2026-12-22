@@ -11,6 +11,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Coins,
+  QrCode,
   Send,
   ShieldCheck,
   UserCheck,
@@ -66,6 +67,8 @@ import {
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { QrScannerDialog } from "@/components/common/qr-scanner-dialog";
+import type { QrScanResult } from "@/lib/qr-payload";
 
 export type WizardStep = "recipient" | "amount" | "review" | "result";
 
@@ -212,6 +215,7 @@ export default function NewPaymentPage({
   >(null);
   const [balancesLoading, setBalancesLoading] = useState(false);
   const [balancesError, setBalancesError] = useState<string | null>(null);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const balances = useMemo<readonly AccountAssetBalance[]>(() => {
@@ -469,6 +473,42 @@ export default function NewPaymentPage({
     });
   };
 
+  const handleQrScan = (result: QrScanResult) => {
+    if (result.kind === "address") {
+      handleSelectRecipient(result.address);
+      return;
+    }
+
+    const { payment } = result;
+    handleSelectRecipient(payment.destination);
+    if (payment.amount) {
+      setValue("amount", payment.amount, {
+        shouldDirty: true,
+        shouldTouch: true,
+        shouldValidate: true,
+      });
+    }
+    if (payment.assetCode) {
+      const matchingAsset = balances.find(
+        (asset) => asset.code.toUpperCase() === payment.assetCode?.toUpperCase(),
+      );
+      if (matchingAsset) {
+        setValue("assetCode", matchingAsset.code, {
+          shouldDirty: true,
+          shouldTouch: true,
+          shouldValidate: true,
+        });
+      }
+    }
+    if (payment.memo) {
+      setValue("memo", payment.memo.slice(0, 28), {
+        shouldDirty: true,
+        shouldTouch: true,
+        shouldValidate: true,
+      });
+    }
+  };
+
   const handleUseMaxAmount = () => {
     setValue("amount", maxSpendable, {
       shouldDirty: true,
@@ -671,16 +711,27 @@ export default function NewPaymentPage({
                 <Label htmlFor={recipientInputId} required>
                   Recipient Stellar Address
                 </Label>
-                <Input
-                  id={recipientInputId}
-                  type="text"
-                  autoComplete="off"
-                  placeholder="G... or M..."
-                  error={Boolean(errors.recipient)}
-                  descriptionId={recipientHintId}
-                  errorId={recipientErrorId}
-                  {...register("recipient")}
-                />
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input
+                    id={recipientInputId}
+                    type="text"
+                    autoComplete="off"
+                    placeholder="G... or M..."
+                    error={Boolean(errors.recipient)}
+                    descriptionId={recipientHintId}
+                    errorId={recipientErrorId}
+                    {...register("recipient")}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="shrink-0 gap-2"
+                    onClick={() => setIsQrScannerOpen(true)}
+                  >
+                    <QrCode className="h-4 w-4" aria-hidden="true" />
+                    Scan QR
+                  </Button>
+                </div>
                 <p
                   id={recipientHintId}
                   className="text-xs text-zinc-500 dark:text-zinc-400"
@@ -1280,6 +1331,12 @@ export default function NewPaymentPage({
           </CardFooter>
         </Card>
       )}
+
+      <QrScannerDialog
+        open={isQrScannerOpen}
+        onOpenChange={setIsQrScannerOpen}
+        onScan={handleQrScan}
+      />
     </div>
   );
 }

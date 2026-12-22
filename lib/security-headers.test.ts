@@ -76,6 +76,9 @@ describe("security-headers", () => {
     const scriptSrc = buildCsp("request-nonce", false).split("; ")[0];
     expect(scriptSrc).toContain("script-src");
     // Explicitly assert no unsafe-inline / unsafe-eval in the script directive.
+    const csp = buildCsp("request-nonce", false);
+    const scriptSrc = csp.split("; ").find((d) => d.startsWith("script-src"));
+    expect(scriptSrc).toBeDefined();
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     expect(scriptSrc).not.toContain("'unsafe-eval'");
   });
@@ -107,5 +110,12 @@ describe("security-headers", () => {
 
   it("prevents MIME type sniffing", () => {
     expect(X_CONTENT_TYPE_OPTIONS).toBe("nosniff");
+  });
+
+  it("allows the camera for same-origin QR scanning only", () => {
+    expect(PERMISSIONS_POLICY).toContain("camera=(self)");
+    expect(PERMISSIONS_POLICY).not.toContain("camera=()");
+    expect(PERMISSIONS_POLICY).toContain("microphone=()");
+    expect(PERMISSIONS_POLICY).toContain("geolocation=()");
   });
 });

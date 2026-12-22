@@ -11,6 +11,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Send, AlertTriangle } from "lucide-react";
+import { QrCode, Send } from "lucide-react";
 import { cn } from "@/utils/commonUtils";
 import { isValidStellarAddress } from "@/utils/stellarAddress";
 import { useDirtyGuard } from "@/hooks/useDirtyGuard";
@@ -46,6 +47,8 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { QrScannerDialog } from "@/components/common/qr-scanner-dialog";
+import type { QrScanResult } from "@/lib/qr-payload";
 
 /**
  * Schema for the quick-transfer form.
@@ -92,6 +95,7 @@ function QuickTransfer({
   token = "XLM",
 }: QuickTransferProps) {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [recipientInput, setRecipientInput] = useState("");
@@ -221,6 +225,21 @@ function QuickTransfer({
     inputRef.current?.focus();
   };
 
+  const handleQrScan = (result: QrScanResult) => {
+    if (result.kind === "address") {
+      handleRecipientChange(result.address);
+      return;
+    }
+    const { payment } = result;
+    handleRecipientChange(payment.destination);
+    if (payment.amount && /^\d+(\.\d{1,7})?$/.test(payment.amount)) {
+      form.setValue("amount", payment.amount, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+    }
+  };
+
   const handleRecipientKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (!showSuggestions || filteredRecipients.length === 0) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -335,38 +354,49 @@ function QuickTransfer({
                 </FormLabel>
                 <FormControl>
                   <div className="relative">
-                    <Input
-                      {...field}
-                      ref={inputRef}
-                      id="quick-transfer-recipient"
-                      type="text"
-                      placeholder="G... or M..."
-                      autoComplete="off"
-                      error={!!recipientError}
-                      aria-describedby={
-                          recipientError
-                            ? "qt-recipient-error"
-                            : "qt-recipient-hint"
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <Input
+                        {...field}
+                        ref={inputRef}
+                        id="quick-transfer-recipient"
+                        type="text"
+                        placeholder="G... or M..."
+                        autoComplete="off"
+                        error={!!recipientError}
+                        aria-describedby={
+                            recipientError
+                              ? "qt-recipient-error"
+                              : "qt-recipient-hint"
+                          }
+                        onFocus={() => setShowSuggestions(true)}
+                        onBlur={() => {
+                          setTimeout(() => {
+                            setShowSuggestions(false);
+                            setActiveSuggestionIndex(-1);
+                          }, 150);
+                        }}
+                        onChange={(e) => handleRecipientChange(e.target.value)}
+                        onKeyDown={handleRecipientKeyDown}
+                        aria-autocomplete="list"
+                        aria-controls="qt-recipient-listbox"
+                        aria-expanded={showSuggestions && filteredRecipients.length > 0}
+                        aria-activedescendant={
+                          activeSuggestionIndex >= 0
+                            ? `qt-recipient-option-${activeSuggestionIndex}`
+                            : undefined
                         }
-                      onFocus={() => setShowSuggestions(true)}
-                      onBlur={() => {
-                        setTimeout(() => {
-                          setShowSuggestions(false);
-                          setActiveSuggestionIndex(-1);
-                        }, 150);
-                      }}
-                      onChange={(e) => handleRecipientChange(e.target.value)}
-                      onKeyDown={handleRecipientKeyDown}
-                      aria-autocomplete="list"
-                      aria-controls="qt-recipient-listbox"
-                      aria-expanded={showSuggestions && filteredRecipients.length > 0}
-                      aria-activedescendant={
-                        activeSuggestionIndex >= 0
-                          ? `qt-recipient-option-${activeSuggestionIndex}`
-                          : undefined
-                      }
-                      role="combobox"
-                    />
+                        role="combobox"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0 gap-2"
+                        onClick={() => setIsQrScannerOpen(true)}
+                      >
+                        <QrCode className="h-4 w-4" aria-hidden="true" />
+                        Scan QR
+                      </Button>
+                    </div>
                     {showSuggestions && filteredRecipients.length > 0 && (
                       <ul
                         id="qt-recipient-listbox"
@@ -566,6 +596,12 @@ function QuickTransfer({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <QrScannerDialog
+        open={isQrScannerOpen}
+        onOpenChange={setIsQrScannerOpen}
+        onScan={handleQrScan}
+      />
     </section>
   );
 }

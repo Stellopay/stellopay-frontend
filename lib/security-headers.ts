@@ -59,7 +59,7 @@ export const X_CONTENT_TYPE_OPTIONS = "nosniff";
 export const X_XSS_PROTECTION = "1; mode=block";
 
 export const PERMISSIONS_POLICY =
-  "camera=(), microphone=(), geolocation=(), interest-cohort=()";
+  "camera=(self), microphone=(), geolocation=(), interest-cohort=()";
 
 /**
  * The exact static headers applied by Next.js `headers()`.
