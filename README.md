@@ -69,6 +69,18 @@ cd stellopay-frontend
 npm install
 No environment variables are required to run the app locally — the dashboard is currently backed by mock data in public/data/mock-data.ts and lib/demo-data.ts.
 
+### Soroban RPC Configuration (optional)
+
+To enable on-chain reads and writes against `stello_pay_contract`, configure both the RPC URL and deployed contract ID for each network you want to enable (see `.env.example`):
+
+| Network | RPC URL variable | Contract ID variable |
+| --- | --- | --- |
+| Mainnet (`stellar`) | `NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET` | `NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_MAINNET` |
+| Testnet (`testnet`) | `NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET` | `NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_TESTNET` |
+| Futurenet (`futurenet`) | `NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET` | `NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_FUTURENET` |
+
+If either variable is missing or invalid for a network, `getSorobanConfig(network)` in `lib/soroban/config.ts` returns `null` and contract features are disabled on that network. The Content-Security-Policy `connect-src` directive in `lib/security-headers.ts` automatically permits **only** the origins of the configured `NEXT_PUBLIC_SOROBAN_RPC_URL_*` variables.
+
 Run the dev server
 Bash
 
