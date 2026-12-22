@@ -7,6 +7,7 @@ import {
   getNextInvoiceNumber,
   INVOICES_STORAGE_VERSION,
   loadInvoices,
+  recordInvoicePayment,
   saveInvoices,
   setInvoiceStatus,
   updateDraftInvoice,
@@ -109,6 +110,68 @@ describe("invoice storage keys and envelope", () => {
     expect(loadInvoices(ACCOUNT)).toEqual([]);
   });
 
+  it("migrates v1 invoices without data loss and upgrades the envelope", () => {
+    const id = "legacy-invoice-1";
+    const legacy = {
+      id,
+      number: "INV-0007",
+      customerName: "Legacy Customer",
+      customerEmail: "legacy@example.com",
+      currency: "USD",
+      issueDate: "2025-01-01",
+      dueDate: "2025-01-31",
+      status: "sent",
+      taxRate: "5",
+      notes: "Old notes",
+      lineItems: [
+        {
+          id: "line-1",
+          description: "Old work",
+          quantity: 3,
+          unitPrice: "12.50",
+        },
+      ],
+      createdAt: "2025-01-01T00:00:00.000Z",
+      updatedAt: "2025-01-01T00:00:00.000Z",
+    };
+    window.localStorage.setItem(
+      getInvoicesStorageKey(ACCOUNT),
+      JSON.stringify({ version: 1, invoices: [legacy] }),
+    );
+
+    const loaded = loadInvoices(ACCOUNT);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0]).toEqual({ ...legacy, referenceMemo: "INV-0007" });
+
+    const stored = JSON.parse(
+      window.localStorage.getItem(getInvoicesStorageKey(ACCOUNT))!,
+    );
+    expect(stored.version).toBe(INVOICES_STORAGE_VERSION);
+    expect(stored.invoices[0]).toMatchObject({
+      ...legacy,
+      referenceMemo: "INV-0007",
+    });
+  });
+
+  it("generates a reference memo from the invoice number", () => {
+    const invoice = createInvoice(ACCOUNT, draft());
+    expect(invoice.referenceMemo).toBe("INV-0001");
+    expect(invoice.number).toBe("INV-0001");
+  });
+
+  it("persists payTo and asset fields when provided", () => {
+    const payTo = "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
+    const invoice = createInvoice(
+      ACCOUNT,
+      draft({ payTo, asset: { code: "USDC", issuer: payTo } }),
+    );
+    expect(loadInvoices(ACCOUNT)[0]).toMatchObject({
+      payTo,
+      asset: { code: "USDC", issuer: payTo },
+    });
+    expect(invoice.referenceMemo).toBeTruthy();
+  });
+
   it("reports a refused write", () => {
     const spy = vi.spyOn(safeStorage, "setItem").mockReturnValue(false);
     expect(saveInvoices(ACCOUNT, [])).toBe(false);
@@ -198,6 +261,37 @@ describe("invoice lifecycle", () => {
     expect(setInvoiceStatus(ACCOUNT, invoice.id, "sent").status).toBe("sent");
     expect(setInvoiceStatus(ACCOUNT, invoice.id, "paid").status).toBe("paid");
     expect(loadInvoices(ACCOUNT)[0].status).toBe("paid");
+  });
+
+  it("records a partial payment without changing the stored status", () => {
+    const invoice = createInvoice(ACCOUNT, draft({ status: "sent" }));
+    const updated = recordInvoicePayment(ACCOUNT, invoice.id, {
+      status: "partially-paid",
+      txHash: "tx-partial",
+      paidAt: "2026-02-01T00:00:00.000Z",
+      receivedAmount: "5",
+    });
+    expect(updated.status).toBe("sent");
+    expect(updated.txHash).toBe("tx-partial");
+    expect(updated.paidAt).toBe("2026-02-01T00:00:00.000Z");
+    expect(updated.receivedAmount).toBe("5");
+    expect(loadInvoices(ACCOUNT)[0]).toMatchObject({
+      status: "sent",
+      txHash: "tx-partial",
+      receivedAmount: "5",
+    });
+  });
+
+  it("records a full reconciled payment as paid", () => {
+    const invoice = createInvoice(ACCOUNT, draft({ status: "sent" }));
+    const updated = recordInvoicePayment(ACCOUNT, invoice.id, {
+      status: "paid",
+      txHash: "tx-full",
+      paidAt: "2026-02-01T00:00:00.000Z",
+      receivedAmount: "40",
+    });
+    expect(updated.status).toBe("paid");
+    expect(loadInvoices(ACCOUNT)[0].txHash).toBe("tx-full");
   });
 
   it("deletes an invoice and reports unknown ids", () => {
