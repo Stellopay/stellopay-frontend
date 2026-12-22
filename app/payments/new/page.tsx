@@ -52,6 +52,7 @@ import {
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FiatLine } from "@/components/dashboard/fiat-line";
 
 export type WizardStep = "recipient" | "amount" | "review" | "result";
 
@@ -826,6 +827,17 @@ export default function NewPaymentPage({
                   {normalizedAmountDisplay} {selectedAsset?.code}
                 </dd>
               </div>
+              {selectedAsset && (
+                <div className="flex items-center justify-between py-1 -mt-2">
+                  <dt className="sr-only">Fiat equivalent</dt>
+                  <dd data-testid="review-amount-fiat">
+                    <FiatLine
+                      amount={normalizedAmountDisplay}
+                      assetCode={selectedAsset.code}
+                    />
+                  </dd>
+                </div>
+              )}
               <div className="flex items-center justify-between py-3">
                 <dt className="text-zinc-500 dark:text-zinc-400">Network Fee</dt>
                 <dd
@@ -846,6 +858,17 @@ export default function NewPaymentPage({
                   {totalDebitDisplay}
                 </dd>
               </div>
+              {selectedAsset && (
+                <div className="flex items-center justify-between py-1 -mt-2">
+                  <dt className="sr-only">Total fiat equivalent</dt>
+                  <dd data-testid="review-total-fiat">
+                    <FiatLine
+                      amount={normalizedAmountDisplay}
+                      assetCode={selectedAsset.code}
+                    />
+                  </dd>
+                </div>
+              )}
               {watchedMemo.trim() && (
                 <div className="flex items-center justify-between py-3 last:pb-0">
                   <dt className="text-zinc-500 dark:text-zinc-400">Memo</dt>
