@@ -41,7 +41,6 @@ import {
   DirtyGuardProvider,
   useDirtyGuard as useDirtyGuardContext,
 } from "@/context/dirty-guard-context";
-import { useDirtyGuard as useDirtyGuardHook } from "@/hooks/useDirtyGuard";
 
 export const SUPPORTED_NETWORKS: Network[] = [
   { id: "stellar", name: "Stellar", passphrase: "Public Global Stellar Network ; September 2015" },
