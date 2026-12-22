@@ -104,6 +104,7 @@ const horizonBalanceSchema = z.object({
 const horizonAccountSchema = z.object({
   id: nonEmptyString,
   account_id: nonEmptyString,
+  sequence: z.string().regex(/^\d+$/).optional(),
   subentry_count: z.number().int().nonnegative(),
   balances: z.array(horizonBalanceSchema),
 });
