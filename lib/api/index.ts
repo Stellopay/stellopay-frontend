@@ -31,6 +31,8 @@ export {
   HORIZON_ASSET_TYPES,
   parseAccountSummary,
   parseHorizonAccount,
+  parseHorizonPaymentsPage,
+  parseHorizonTransaction,
   parseCursorPaginatedTransactions,
   parseNotification,
   parseNotifications,
@@ -41,7 +43,11 @@ export {
 } from "./response-validation";
 export type {
   HorizonAssetType,
+  HorizonPaymentType,
   RawHorizonAccount,
+  RawHorizonPayment,
+  RawHorizonPaymentsPage,
+  RawHorizonTransaction,
   ValidatedStreamPayload,
 } from "./response-validation";
 export {
@@ -60,7 +66,10 @@ export {
   DEFAULT_ACCOUNT_BALANCES,
   DEFAULT_RECENT_RECIPIENTS,
   getAccountBalances,
+  isMockPaymentsEnabled,
+  mapHorizonAccountToAssetBalances,
   PaymentApiError,
+  submitPayment,
 } from "./payments";
 export type {
   AccountAssetBalance,

@@ -9,7 +9,8 @@ export const CONTRACT_TRANSITIONS: Record<
   readonly ContractAction[]
 > = {
   draft: ["activate", "cancel"],
-  active: ["complete", "cancel"],
+  active: ["complete", "pause", "cancel"],
+  paused: ["resume", "cancel"],
   completed: [],
   cancelled: [],
 };
@@ -17,6 +18,8 @@ export const CONTRACT_TRANSITIONS: Record<
 export const CONTRACT_ACTION_STATUS: Record<ContractAction, ContractStatus> = {
   activate: "active",
   complete: "completed",
+  pause: "paused",
+  resume: "active",
   cancel: "cancelled",
 };
 

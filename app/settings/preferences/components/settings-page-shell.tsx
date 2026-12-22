@@ -1,5 +1,7 @@
 "use client";
 
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Bell, FileText, Shield, UserRound, Users, Wallet } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Archive, Bell, FileText, Shield, UserRound, Wallet } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
@@ -34,6 +36,7 @@ import AccountSection, {
 import NotificationsSection, {
   DEFAULT_NOTIFICATION_SETTINGS,
   countActiveNotifications,
+  migrateNotificationSettings,
 } from "./notifications-section";
 import SecurityTab, { DEFAULT_TWO_FACTOR_ENABLED } from "./security-tab";
 import TaxDocumentsSection, {
@@ -42,6 +45,8 @@ import TaxDocumentsSection, {
 } from "./tax-documents-section";
 import TeamSection from "./team-section";
 import WalletsSection from "./wallets-section";
+import ApprovalThresholdsSection from "./approval-thresholds-section";
+import AuditLogTab from "./audit-log-tab";
 import WorkspaceBackupSection from "./workspace-backup-section";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import { isShallowEqual } from "@/utils/objectUtils";
@@ -96,6 +101,16 @@ function buildSections(
       badge: `${statementCount} ready`,
     },
     {
+      value: "approvals",
+      label: "Approvals",
+      description: "Per-asset thresholds for payment review.",
+      badge: "Payments",
+    },
+    {
+      value: "audit",
+      label: "Audit Log",
+      description: "Security and account activity history.",
+      badge: "Activity",
       value: "backup",
       label: "Backup",
       description: "Export and import your local workspace data.",
@@ -149,8 +164,24 @@ export default function SettingsPageShell({
   const [savedNotificationSettings, setSavedNotificationSettings] = useState(
     DEFAULT_NOTIFICATION_SETTINGS,
   );
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("notification_preferences");
+      if (stored) {
+        const migrated = migrateNotificationSettings(JSON.parse(stored));
+        setNotificationSettings(migrated);
+        setSavedNotificationSettings(migrated);
+      }
+    } catch {
+      // Ignore parse errors or disabled storage
+    }
+  }, []);
+
   const hasUnsavedChanges =
     !isShallowEqual(profile, savedProfile) ||
+    JSON.stringify(notificationSettings) !==
+      JSON.stringify(savedNotificationSettings);
     !isShallowEqual(notificationSettings, savedNotificationSettings);
 
   const { confirmDiscard } = useUnsavedChangesGuard(hasUnsavedChanges);
@@ -360,6 +391,14 @@ export default function SettingsPageShell({
           <TaxDocumentsSection statements={statements} />
         </TabsContent>
 
+        <TabsContent value="approvals" className="mt-0">
+          <ApprovalThresholdsSection
+            highlightedSearchLabel={highlightedSearchLabel}
+          />
+        </TabsContent>
+
+        <TabsContent value="audit" className="mt-0">
+          <AuditLogTab highlightedSearchLabel={highlightedSearchLabel} />
         <TabsContent value="backup" className="mt-0">
           <WorkspaceBackupSection highlightedSearchLabel={highlightedSearchLabel} />
         </TabsContent>

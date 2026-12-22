@@ -1,0 +1,139 @@
+{
+  "_links": {
+    "self": {
+      "href": "https://horizon-testnet.stellar.org/accounts/GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV/payments?cursor=&limit=4&order=desc&join=transactions"
+    },
+    "next": {
+      "href": "https://horizon-testnet.stellar.org/accounts/GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV/payments?cursor=1004&limit=4&order=desc&join=transactions"
+    },
+    "prev": {
+      "href": "https://horizon-testnet.stellar.org/accounts/GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV/payments?cursor=1001&limit=4&order=asc&join=transactions"
+    }
+  },
+  "_embedded": {
+    "records": [
+      {
+        "_links": {
+          "self": { "href": "https://horizon-testnet.stellar.org/operations/1001" },
+          "transaction": { "href": "https://horizon-testnet.stellar.org/transactions/1111111111111111111111111111111111111111111111111111111111111111" }
+        },
+        "id": "1001",
+        "paging_token": "1001",
+        "transaction_successful": true,
+        "source_account": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "type": "payment",
+        "type_i": 1,
+        "created_at": "2026-12-15T12:00:00Z",
+        "transaction_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "asset_type": "native",
+        "from": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "to": "GCEJ5BQNAVFGILHPGXXSH4TT727YU4DNPCKWJEOT4YI2L3QVXVR2TVBD",
+        "amount": "25.0000000",
+        "transaction": {
+          "_links": { "self": { "href": "https://horizon-testnet.stellar.org/transactions/1111111111111111111111111111111111111111111111111111111111111111" } },
+          "id": "1111111111111111111111111111111111111111111111111111111111111111",
+          "paging_token": "1001",
+          "successful": true,
+          "hash": "1111111111111111111111111111111111111111111111111111111111111111",
+          "ledger": 5457905,
+          "created_at": "2026-12-15T12:00:00Z",
+          "source_account": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+          "fee_charged": "100",
+          "max_fee": "1000000",
+          "operation_count": 1,
+          "memo_type": "text",
+          "memo": "Invoice 1407"
+        }
+      },
+      {
+        "_links": {
+          "self": { "href": "https://horizon-testnet.stellar.org/operations/1002" },
+          "transaction": { "href": "https://horizon-testnet.stellar.org/transactions/2222222222222222222222222222222222222222222222222222222222222222" }
+        },
+        "id": "1002",
+        "paging_token": "1002",
+        "transaction_successful": true,
+        "source_account": "GBIZJDCUGMRNAESD3JLR4WOEGIQC5ZNXRM5EHZ7EOFZT5RX5MCKHWQT7",
+        "type": "path_payment_strict_receive",
+        "type_i": 13,
+        "created_at": "2026-12-12T09:30:00Z",
+        "transaction_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "source_amount": "50.0000000",
+        "source_asset_type": "native",
+        "from": "GBIZJDCUGMRNAESD3JLR4WOEGIQC5ZNXRM5EHZ7EOFZT5RX5MCKHWQT7",
+        "to": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "amount": "10.0000000",
+        "asset_type": "credit_alphanum4",
+        "asset_code": "USDC",
+        "asset_issuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+        "transaction": {
+          "id": "2222222222222222222222222222222222222222222222222222222222222222",
+          "hash": "2222222222222222222222222222222222222222222222222222222222222222",
+          "successful": true,
+          "created_at": "2026-12-12T09:30:00Z",
+          "source_account": "GBIZJDCUGMRNAESD3JLR4WOEGIQC5ZNXRM5EHZ7EOFZT5RX5MCKHWQT7",
+          "fee_charged": "200",
+          "memo_type": "text",
+          "memo": "internal"
+        }
+      },
+      {
+        "_links": {
+          "self": { "href": "https://horizon-testnet.stellar.org/operations/1003" },
+          "transaction": { "href": "https://horizon-testnet.stellar.org/transactions/3333333333333333333333333333333333333333333333333333333333333333" }
+        },
+        "id": "1003",
+        "paging_token": "1003",
+        "transaction_successful": true,
+        "source_account": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "type": "create_account",
+        "type_i": 0,
+        "created_at": "2026-12-10T08:15:00Z",
+        "transaction_hash": "3333333333333333333333333333333333333333333333333333333333333333",
+        "starting_balance": "5.0000000",
+        "funder": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "account": "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR",
+        "transaction": {
+          "id": "3333333333333333333333333333333333333333333333333333333333333333",
+          "hash": "3333333333333333333333333333333333333333333333333333333333333333",
+          "successful": true,
+          "created_at": "2026-12-10T08:15:00Z",
+          "source_account": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+          "fee_charged": "100",
+          "memo_type": "none"
+        }
+      },
+      {
+        "_links": {
+          "self": { "href": "https://horizon-testnet.stellar.org/operations/1004" },
+          "transaction": { "href": "https://horizon-testnet.stellar.org/transactions/4444444444444444444444444444444444444444444444444444444444444444" }
+        },
+        "id": "1004",
+        "paging_token": "1004",
+        "transaction_successful": true,
+        "source_account": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "type": "path_payment_strict_send",
+        "type_i": 14,
+        "created_at": "2026-12-05T18:45:00Z",
+        "transaction_hash": "4444444444444444444444444444444444444444444444444444444444444444",
+        "source_amount": "3.0000000",
+        "source_asset_type": "native",
+        "from": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        "to": "GBIZJDCUGMRNAESD3JLR4WOEGIQC5ZNXRM5EHZ7EOFZT5RX5MCKHWQT7",
+        "amount": "2.7500000",
+        "asset_type": "credit_alphanum4",
+        "asset_code": "USDC",
+        "asset_issuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+        "transaction": {
+          "id": "4444444444444444444444444444444444444444444444444444444444444444",
+          "hash": "4444444444444444444444444444444444444444444444444444444444444444",
+          "successful": true,
+          "created_at": "2026-12-05T18:45:00Z",
+          "source_account": "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+          "fee_charged": "100",
+          "memo_type": "none"
+        }
+      }
+    ]
+  }
+}
