@@ -48,7 +48,9 @@ import WalletsSection from "./wallets-section";
 import ApprovalThresholdsSection from "./approval-thresholds-section";
 import AuditLogTab from "./audit-log-tab";
 import WorkspaceBackupSection from "./workspace-backup-section";
+import GuardiansSection from "./guardians-section";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
+import { useEmergencyPause } from "@/hooks/useEmergencyPause";
 import { isShallowEqual } from "@/utils/objectUtils";
 
 /**
@@ -62,8 +64,9 @@ const defaultTeamMemberCount = DEMO_TEAM_MEMBERS.length;
 function buildSections(
   statementCount: number,
   teamMemberCount: number = defaultTeamMemberCount,
+  isGuardian = false,
 ): SettingsHeaderSection[] {
-  return [
+  const sections: SettingsHeaderSection[] = [
     {
       value: "account",
       label: "Account",
@@ -117,6 +120,15 @@ function buildSections(
       badge: "Data",
     },
   ];
+  if (isGuardian) {
+    sections.splice(7, 0, {
+      value: "guardians",
+      label: "Guardians",
+      description: "Emergency pause proposals and approvals.",
+      badge: "Guardian",
+    });
+  }
+  return sections;
 }
 
 interface SettingsPageShellProps {
@@ -132,9 +144,15 @@ export default function SettingsPageShell({
 }: SettingsPageShellProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const emergencyPause = useEmergencyPause();
   const sections = useMemo(
-    () => buildSections(statements.length),
-    [statements.length],
+    () =>
+      buildSections(
+        statements.length,
+        defaultTeamMemberCount,
+        emergencyPause.isGuardian,
+      ),
+    [emergencyPause.isGuardian, statements.length],
   );
   const resolvedInitialSection = sections.some(
     (section) => section.value === initialSection,
@@ -396,6 +414,12 @@ export default function SettingsPageShell({
             highlightedSearchLabel={highlightedSearchLabel}
           />
         </TabsContent>
+
+        {emergencyPause.isGuardian ? (
+          <TabsContent value="guardians" className="mt-0">
+            <GuardiansSection highlightedSearchLabel={highlightedSearchLabel} />
+          </TabsContent>
+        ) : null}
 
         <TabsContent value="audit" className="mt-0">
           <AuditLogTab highlightedSearchLabel={highlightedSearchLabel} />
