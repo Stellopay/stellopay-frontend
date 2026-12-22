@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCsp,
   CSP_DIRECTIVES,
@@ -11,8 +11,23 @@ import {
   X_XSS_PROTECTION,
 } from "./security-headers";
 
+function getDirective(csp: string, name: string): string | undefined {
+  return csp
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part === name || part.startsWith(`${name} `));
+}
+
 describe("security-headers", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("builds a nonce-based script policy and allows eval only in development", () => {
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET", "");
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET", "");
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET", "");
+
     const productionCsp = buildCsp("request-nonce", false);
     expect(productionCsp).toBe(
       "script-src 'nonce-request-nonce' 'strict-dynamic'; " +
@@ -25,6 +40,7 @@ describe("security-headers", () => {
         "connect-src 'self' https://stellar.org https://horizon.stellar.org " +
         "https://soroban.stellar.org https://soroban-testnet.stellar.org " +
         "https://rpc-futurenet.stellar.org https://horizon-testnet.stellar.org " +
+        "https://horizon-testnet.stellar.org " +
         "https://horizon-futurenet.stellar.org; frame-ancestors 'none'; " +
         "base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
     );
@@ -54,9 +70,15 @@ describe("security-headers", () => {
     });
   });
 
-  it("allows every supported Horizon host in connect-src", () => {
-    const connectSrc = CSP_DIRECTIVES.find((d) => d.startsWith("connect-src"));
-    expect(connectSrc).toBeDefined();
+  it("allows every supported Horizon host and emits a single connect-src directive", () => {
+    const csp = buildCsp("nonce-123", false);
+    const connectSrcMatches = csp
+      .split(";")
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith("connect-src "));
+
+    expect(connectSrcMatches).toHaveLength(1);
+    const connectSrc = connectSrcMatches[0];
     for (const host of [
       "https://horizon.stellar.org",
       "https://horizon-testnet.stellar.org",
@@ -79,6 +101,44 @@ describe("security-headers", () => {
     const csp = buildCsp("request-nonce", false);
     const scriptSrc = csp.split("; ").find((d) => d.startsWith("script-src"));
     expect(scriptSrc).toBeDefined();
+  });
+
+  it("includes only the configured Soroban RPC origins in connect-src", () => {
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET", "");
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET", "");
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET", "");
+
+    const unconfiguredConnect = getDirective(
+      buildCsp("n1", false),
+      "connect-src",
+    );
+    expect(unconfiguredConnect).not.toContain("soroban");
+
+    vi.stubEnv(
+      "NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET",
+      "https://soroban-testnet.stellar.org/rpc/v1",
+    );
+    vi.stubEnv(
+      "NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET",
+      "https://soroban-testnet.stellar.org/duplicate",
+    );
+    vi.stubEnv("NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET", "ftp://invalid.example");
+
+    const configuredConnect = getDirective(
+      buildCsp("n2", false),
+      "connect-src",
+    );
+    expect(configuredConnect).toContain("https://soroban-testnet.stellar.org");
+    expect(configuredConnect).not.toContain("/rpc/v1");
+    expect(configuredConnect).not.toContain("ftp://invalid.example");
+    expect(
+      configuredConnect?.match(/https:\/\/soroban-testnet\.stellar\.org/g),
+    ).toHaveLength(1);
+  });
+
+  it("rejects unsafe inline scripts and eval in production script-src", () => {
+    const scriptSrc = getDirective(buildCsp("abc", false), "script-src");
+    expect(scriptSrc).toBe("script-src 'nonce-abc' 'strict-dynamic'");
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     expect(scriptSrc).not.toContain("'unsafe-eval'");
   });

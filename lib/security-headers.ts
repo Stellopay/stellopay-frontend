@@ -21,7 +21,18 @@
  *  - content-type   → X-Content-Type-Options
  */
 
-/** Static CSP directives shared by all requests. */
+import { getConfiguredSorobanRpcOrigins } from "./soroban/config";
+
+/** Base origins allowed by `connect-src` before configured Soroban RPC hosts. */
+const BASE_CONNECT_SRC_ORIGINS = [
+  "'self'",
+  "https://stellar.org",
+  "https://horizon.stellar.org",
+  "https://horizon-testnet.stellar.org",
+  "https://horizon-futurenet.stellar.org",
+] as const;
+
+/** Static CSP directives shared by all requests (excluding dynamic script/connect-src). */
 export const CSP_DIRECTIVES: string[] = [
   "default-src 'self'",
   // Styles allow inline so Tailwind/Next injected <style> nodes work.
@@ -43,7 +54,19 @@ export const CSP_DIRECTIVES: string[] = [
 /** Build the per-request CSP; eval is permitted only by the development server. */
 export function buildCsp(nonce: string, isDev: boolean): string {
   const scriptSrc = `script-src 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`;
-  return [scriptSrc, ...CSP_DIRECTIVES].join("; ");
+  const connectOrigins = Array.from(
+    new Set([
+      ...BASE_CONNECT_SRC_ORIGINS,
+      ...getConfiguredSorobanRpcOrigins(),
+    ]),
+  );
+  const connectSrc = `connect-src ${connectOrigins.join(" ")}`;
+  return [
+    scriptSrc,
+    ...CSP_DIRECTIVES.slice(0, 4),
+    connectSrc,
+    ...CSP_DIRECTIVES.slice(4),
+  ].join("; ");
 }
 
 export const X_FRAME_OPTIONS = "DENY";
