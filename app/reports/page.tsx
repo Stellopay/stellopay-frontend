@@ -71,7 +71,7 @@ function ReportsContent() {
   const [groupBy, setGroupBy] = useState<GroupBy>("day");
 
   // Resolve the time window
-  const window: ParsedTimeWindow | null = useMemo(() => {
+  const timeWindow: ParsedTimeWindow | null = useMemo(() => {
     if (preset === "custom") {
       if (!customFrom || !customTo) return null;
       const result = parseAnalyticsTimeWindow({
@@ -86,15 +86,16 @@ function ReportsContent() {
   }, [preset, customFrom, customTo]);
 
   // Fetch transactions (uses the real API, not mock data)
+  // The API caps page size at 100, and this hook fetches only the first page.
   const { data, isLoading, error } = useTransactions({ pageSize: 1000 });
 
-  const transactions = data?.transactions ?? [];
+  const transactions = data?.data ?? [];
 
   // Build the report
   const report = useMemo(() => {
-    if (!window) return null;
-    return buildReport(transactions, window, groupBy);
-  }, [transactions, window, groupBy]);
+    if (!timeWindow) return null;
+    return buildReport(transactions, timeWindow, groupBy);
+  }, [transactions, timeWindow, groupBy]);
 
   const handleDownloadCsv = useCallback(() => {
     if (!report || report.filteredTransactions.length === 0) return;
@@ -257,13 +258,13 @@ function ReportsContent() {
       </section>
 
       {/* Empty state */}
-      {!window && (
+      {!timeWindow && (
         <p className="text-sm text-muted-foreground">
           Select a date range to generate a report.
         </p>
       )}
 
-      {window && report && report.filteredTransactions.length === 0 && (
+      {timeWindow && report && report.filteredTransactions.length === 0 && (
         <div className="rounded-lg border border-border bg-card p-8 text-center">
           <p className="text-sm text-muted-foreground">
             No transactions found in this period. Try selecting a different date range.
@@ -272,7 +273,7 @@ function ReportsContent() {
       )}
 
       {/* Summary cards */}
-      {window && report && report.filteredTransactions.length > 0 && (
+      {timeWindow && report && report.filteredTransactions.length > 0 && (
         <>
           <section aria-label="Summary totals" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <SummaryCard label="Total In" value={formatCurrency(report.summary.totalIn)} />

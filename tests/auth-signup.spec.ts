@@ -1,4 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../e2e/fixtures/test";
+
+/**
+ * The sign-up form silently ignores submissions made within 3 seconds of
+ * mount (anti-bot guard). Success-path tests wait past that window.
+ */
+const SUBMISSION_GUARD_MS = 3_100;
 
 /**
  * End-to-end tests for the Sign-Up flow.
@@ -48,9 +54,12 @@ test.describe("Sign-up validation and submission", () => {
     await page.getByRole("checkbox").click();
     await page.getByRole("button", { name: /create account/i }).click();
 
-    // Should show error for missing uppercase
+    // Should show error for missing uppercase. The same message appears in the
+    // form-level error summary and under the field, so scope to the first.
     await expect(
-      page.getByText("Password must include at least one uppercase letter."),
+      page
+        .getByText("Password must include at least one uppercase letter.")
+        .first(),
     ).toBeVisible();
   });
 
@@ -67,7 +76,7 @@ test.describe("Sign-up validation and submission", () => {
     await page.getByRole("checkbox").click();
     await page.getByRole("button", { name: /create account/i }).click();
 
-    await expect(page.getByText("Passwords don't match")).toBeVisible();
+    await expect(page.getByText("Passwords don't match").first()).toBeVisible();
   });
 
   test("whitespace-only name is rejected", async ({ page }) => {
@@ -85,7 +94,7 @@ test.describe("Sign-up validation and submission", () => {
     await page.getByRole("button", { name: /create account/i }).click();
 
     await expect(
-      page.getByText("Full name must be at least 2 characters."),
+      page.getByText("Full name must be at least 2 characters.").first(),
     ).toBeVisible();
   });
 
@@ -103,7 +112,7 @@ test.describe("Sign-up validation and submission", () => {
     await page.getByRole("button", { name: /create account/i }).click();
 
     await expect(
-      page.getByText("You must agree to the terms and conditions."),
+      page.getByText("You must agree to the terms and conditions.").first(),
     ).toBeVisible();
   });
 
@@ -118,6 +127,9 @@ test.describe("Sign-up validation and submission", () => {
     await passwords.last().fill("StrongPass1!");
 
     await page.getByRole("checkbox").click();
+
+    // Past the form's 3-second anti-bot submission guard.
+    await page.waitForTimeout(SUBMISSION_GUARD_MS);
 
     await page.getByRole("button", { name: /create account/i }).click();
 

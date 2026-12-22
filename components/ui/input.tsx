@@ -67,11 +67,11 @@ function Input({
           !error && !success && !warning && "border-input",
           className,
         )}
+        {...props}
         aria-invalid={error}
         aria-describedby={describedBy}
         aria-labelledby={labelId}
         disabled={props.disabled || loading}
-        {...props}
       />
       {loading && (
         <div className="absolute right-3 top-1/2 -translate-y-1/2">

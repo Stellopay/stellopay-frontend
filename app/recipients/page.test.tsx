@@ -6,6 +6,7 @@ import RecipientsPage from "./page";
 import { SidebarProvider } from "@/context/sidebar-context";
 import { safeStorage } from "@/utils/safeStorage";
 import { getRecipientsStorageKey, addRecipient } from "@/lib/recipients-store";
+import * as recipientCheck from "@/lib/stellar/recipient-check";
 
 const ADDR_1 = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const ADDR_2 = "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
@@ -18,6 +19,14 @@ describe("RecipientsPage", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+      address: ADDR_1,
+      baseAccount: ADDR_1,
+      exists: true,
+      memoRequired: false,
+      trusts: ["USDC"],
+      checkedAt: "2026-12-21T12:00:00.000Z",
+    });
   });
 
   it("renders empty state initially", () => {
@@ -205,4 +214,51 @@ describe("RecipientsPage", () => {
       expect(screen.queryByText("Alpha Payee")).not.toBeInTheDocument();
     });
   }, 15000);
+
+  it("displays on-chain status badges and supports re-check", async () => {
+    const user = userEvent.setup();
+    const checkSpy = vi
+      .spyOn(recipientCheck, "checkRecipientAccount")
+      .mockResolvedValueOnce({
+        address: ADDR_1,
+        baseAccount: ADDR_1,
+        exists: true,
+        memoRequired: true,
+        trusts: ["USDC"],
+        checkedAt: "2026-12-21T12:00:00.000Z",
+      })
+      .mockResolvedValueOnce({
+        address: ADDR_1,
+        baseAccount: ADDR_1,
+        exists: false,
+        memoRequired: false,
+        trusts: [],
+        checkedAt: "2026-12-21T12:05:00.000Z",
+      });
+
+    addRecipient(null, {
+      name: "Exchange Deposit",
+      address: ADDR_1,
+    });
+
+    renderWithProviders(<RecipientsPage />);
+
+    expect(await screen.findByText("Funded")).toBeInTheDocument();
+    expect(screen.getByText("Memo required")).toBeInTheDocument();
+    expect(screen.getByText("Trusts USDC")).toBeInTheDocument();
+    expect(screen.getByText(/Checked/i)).toBeInTheDocument();
+
+    const recheckBtn = screen.getByRole("button", {
+      name: /Re-check Exchange Deposit/i,
+    });
+    await user.click(recheckBtn);
+
+    expect(await screen.findByText("Not funded")).toBeInTheDocument();
+    expect(checkSpy).toHaveBeenCalledTimes(2);
+    expect(checkSpy).toHaveBeenLastCalledWith(
+      ADDR_1,
+      expect.anything(),
+      expect.objectContaining({ forceRefresh: true }),
+    );
+  });
 });

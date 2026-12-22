@@ -23,6 +23,7 @@ export const DISALLOWED_PATHS: string[] = [
   "/settings",
   "/auth",
   "/verify-email",
+  "/pay",
 ];
 
 /**
