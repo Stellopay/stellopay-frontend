@@ -30,15 +30,31 @@ export interface RecentRecipient {
   label: string;
 }
 
+export type PaymentSendMode = "strict-send" | "strict-receive";
+
 export interface CreatePaymentInput {
   /** Sender's connected Stellar public address (`G...`). */
   senderAddress: string;
   /** Recipient's Stellar public or muxed address (`G...` or `M...`). */
   recipient: string;
-  /** Asset code (`"XLM"`, `"USDC"`, etc.). */
+  /** Source asset code (`"XLM"`, `"USDC"`, etc.). */
   assetCode: string;
-  /** Canonical decimal amount string (up to 7 decimal places). */
+  /**
+   * Canonical decimal spend amount string (up to 7 decimal places). For
+   * strict-receive cross-asset payments this is the bounded send amount
+   * (`sendMax`) while `destinationAmount` is the exact received amount.
+   */
   amount: string;
+  /** Destination asset code for cross-asset payments (defaults to `assetCode`). */
+  destinationAssetCode?: string;
+  /** Destination asset issuer for cross-asset payments. */
+  destinationAssetIssuer?: string;
+  /** Cross-asset path payment mode (defaults to `strict-send`). */
+  sendMode?: PaymentSendMode;
+  /** Canonical amount the recipient receives for cross-asset payments. */
+  destinationAmount?: string;
+  /** Slippage tolerance in basis points (100 = 1%). */
+  slippageBps?: number;
   /** Optional transaction memo (up to 28 characters for Stellar text memo). */
   memo?: string;
   /** Active Stellar network identifier (e.g. `"stellar"`, `"testnet"`). */
@@ -58,6 +74,10 @@ export interface CreatePaymentResult {
   assetCode: string;
   /** Normalized decimal amount string. */
   amount: string;
+  /** Destination asset code for cross-asset payments. */
+  destinationAssetCode?: string;
+  /** Normalized destination amount for cross-asset payments. */
+  destinationAmount?: string;
   /** Network fee in XLM. */
   feeXlm: string;
   /** Optional memo attached to the payment. */
@@ -273,6 +293,39 @@ export async function createPayment(
     );
   }
 
+  const normalizedDestinationCode =
+    input.destinationAssetCode?.trim().toUpperCase() || normalizedAssetCode;
+  const normalizedDestinationIssuer =
+    input.destinationAssetIssuer?.trim() || null;
+  const isCrossAsset =
+    normalizedDestinationCode !== normalizedAssetCode ||
+    (normalizedDestinationIssuer !== null &&
+      normalizedDestinationIssuer !== matchedAsset.issuer);
+
+  let normalizedDestinationAmount: string | undefined;
+  if (isCrossAsset) {
+    if (!/^[A-Z0-9]{1,12}$/.test(normalizedDestinationCode)) {
+      throw new PaymentApiError(
+        `Invalid destination asset code: ${input.destinationAssetCode}.`,
+        "validation",
+      );
+    }
+    if (input.destinationAmount !== undefined) {
+      const parsedDestination = parseAmountToStroops(input.destinationAmount, {
+        allowZero: false,
+      });
+      if (!parsedDestination.ok) {
+        throw new PaymentApiError(
+          parsedDestination.message,
+          "validation",
+        );
+      }
+      normalizedDestinationAmount = parsedDestination.normalized;
+    } else {
+      normalizedDestinationAmount = parsedAmount.normalized;
+    }
+  }
+
   if (input.memo && input.memo.length > 28) {
     throw new PaymentApiError(
       "Memo cannot exceed 28 characters.",
@@ -299,6 +352,12 @@ export async function createPayment(
     senderAddress: normalizedSender,
     assetCode: matchedAsset.code,
     amount: parsedAmount.normalized,
+    ...(isCrossAsset
+      ? {
+          destinationAssetCode: normalizedDestinationCode,
+          destinationAmount: normalizedDestinationAmount,
+        }
+      : {}),
     feeXlm: DEFAULT_BASE_FEE_XLM,
     ...(input.memo?.trim() ? { memo: input.memo.trim() } : {}),
     networkId: input.networkId || "stellar",

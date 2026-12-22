@@ -7,13 +7,28 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { axe } from "vitest-axe";
 
 import { WalletProvider } from "@/context/wallet-context";
 import type { WalletCapabilities } from "@/types/wallet";
-import type { AccountAssetBalance } from "@/lib/api/payments";
+import type { AccountAssetBalance, CreatePaymentResult } from "@/lib/api/payments";
+import type { PathQuote } from "@/lib/stellar/paths";
 import NewPaymentPage, { type NewPaymentPageProps } from "./page";
+
+const pathMocks = vi.hoisted(() => ({
+  fetchPathQuote: vi.fn(),
+  fetchRecipientAssets: vi.fn(),
+}));
+
+vi.mock("@/lib/stellar/paths", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/stellar/paths")>();
+  return {
+    ...actual,
+    fetchPathQuote: pathMocks.fetchPathQuote,
+    fetchRecipientAssets: pathMocks.fetchRecipientAssets,
+  };
+});
 
 const CONNECTED_SENDER =
   "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
@@ -63,10 +78,51 @@ function renderWizard(
   );
 }
 
+beforeEach(() => {
+  pathMocks.fetchPathQuote.mockReset();
+  pathMocks.fetchRecipientAssets.mockReset();
+  pathMocks.fetchRecipientAssets.mockResolvedValue([
+    { code: "XLM", issuer: null },
+    { code: "USDC", issuer: "centre.io" },
+  ]);
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
+
+function makeQuote(overrides: Partial<PathQuote> = {}): PathQuote {
+  return {
+    mode: "strict-send",
+    sourceAsset: { code: "USDC", issuer: "centre.io" },
+    sourceAmount: "100",
+    destinationAsset: { code: "XLM", issuer: null },
+    destinationAmount: "250",
+    path: [{ code: "EURC", issuer: "circle.com" }],
+    fetchedAt: Date.now(),
+    ...overrides,
+  };
+}
+
+async function goToCrossAssetAmountStep(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<HTMLInputElement> {
+  await user.click(
+    screen.getByRole("button", { name: /Acme Design Studio/i }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: /Continue to Amount/i }),
+  );
+  await screen.findByText(/Step 2: Asset & Amount/i);
+  await user.selectOptions(
+    screen.getByLabelText(/Recipient receives/i),
+    "XLM",
+  );
+  const amountInput = screen.getByLabelText(/Amount \(USDC\)/i);
+  await user.type(amountInput, "100");
+  return amountInput as HTMLInputElement;
+}
 
 describe("NewPaymentPage (/payments/new) — 4-step wizard", () => {
   it("completes the 4-step payment flow end-to-end and links to /transactions", async () => {
@@ -408,5 +464,241 @@ describe("NewPaymentPage (/payments/new) — 4-step wizard", () => {
 
     const step3Results = await axe(container);
     expect(step3Results.violations).toHaveLength(0);
+  });
+
+  it("quotes and submits a cross-asset strict-send payment when assets differ", async () => {
+    const user = userEvent.setup();
+    pathMocks.fetchPathQuote.mockResolvedValue(makeQuote());
+    const submitSpy = vi.fn().mockResolvedValue({
+      id: "pay-cross",
+      txHash: "TXN-CROSS",
+      recipient: VALID_RECIPIENT,
+      senderAddress: CONNECTED_SENDER,
+      assetCode: "USDC",
+      amount: "100",
+      destinationAssetCode: "XLM",
+      destinationAmount: "247.5",
+      feeXlm: "0.00001",
+      networkId: "stellar",
+      createdAt: new Date().toISOString(),
+      status: "Completed",
+    } satisfies CreatePaymentResult);
+    renderWizard({ onSubmitPayment: submitSpy });
+
+    await goToCrossAssetAmountStep(user);
+
+    expect(
+      await screen.findByTestId("quote-rate", {}, { timeout: 2000 }),
+    ).toHaveTextContent("1 USDC ≈ 2.5 XLM");
+    expect(screen.getByTestId("quote-hops")).toHaveTextContent(
+      "USDC → EURC → XLM",
+    );
+    expect(screen.getByTestId("quote-expiry")).toHaveTextContent(/Expires in/);
+    expect(screen.getByTestId("quote-bounds")).toHaveTextContent(
+      /You send exactly 100 USDC; recipient receives at least 247.5 XLM/,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    expect(
+      await screen.findByText(/Step 3: Review & Sign Transaction/i),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("review-amount")).toHaveTextContent("100 USDC");
+    expect(screen.getByTestId("review-receive-amount")).toHaveTextContent(
+      "247.5 XLM",
+    );
+    expect(screen.getByTestId("review-path")).toHaveTextContent(
+      "USDC → EURC → XLM",
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Sign & Send Payment/i }),
+    );
+    expect(await screen.findByTestId("payment-result-destination")).toHaveTextContent(
+      "247.5 XLM",
+    );
+    expect(submitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assetCode: "USDC",
+        amount: "100",
+        destinationAssetCode: "XLM",
+        destinationAmount: "247.5",
+        sendMode: "strict-send",
+        slippageBps: 100,
+      }),
+      expect.objectContaining({ balances: TEST_BALANCES }),
+    );
+  });
+
+  it("supports strict-receive mode using sendMax from slippage", async () => {
+    const user = userEvent.setup();
+    const submitSpy = vi.fn().mockResolvedValue({
+      id: "pay-receive",
+      txHash: "TXN-RECEIVE",
+      recipient: VALID_RECIPIENT,
+      senderAddress: CONNECTED_SENDER,
+      assetCode: "USDC",
+      amount: "101",
+      destinationAssetCode: "XLM",
+      destinationAmount: "250",
+      feeXlm: "0.00001",
+      networkId: "stellar",
+      createdAt: new Date().toISOString(),
+      status: "Completed",
+    } satisfies CreatePaymentResult);
+    renderWizard({ onSubmitPayment: submitSpy });
+    pathMocks.fetchPathQuote.mockResolvedValue(
+      makeQuote({ mode: "strict-receive", destinationAmount: "250" }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /Acme Design Studio/i }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: /Continue to Amount/i }),
+    );
+    await screen.findByText(/Step 2: Asset & Amount/i);
+    await user.selectOptions(
+      screen.getByLabelText(/Recipient receives/i),
+      "XLM",
+    );
+    await user.click(screen.getByLabelText(/They receive exactly/i));
+    await user.type(screen.getByLabelText(/Amount received \(XLM\)/i), "250");
+
+    expect(
+      await screen.findByTestId("quote-bounds", {}, { timeout: 2000 }),
+    ).toHaveTextContent(
+      /You send up to 101 USDC; recipient receives exactly 250 XLM/,
+    );
+
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    expect(
+      await screen.findByTestId("review-receive-amount"),
+    ).toHaveTextContent("250 XLM");
+    expect(screen.getByTestId("review-amount")).toHaveTextContent("101 USDC");
+
+    await user.click(
+      screen.getByRole("button", { name: /Sign & Send Payment/i }),
+    );
+    await screen.findByText(/Payment Sent Successfully/i);
+    expect(submitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: "101",
+        destinationAssetCode: "XLM",
+        destinationAmount: "250",
+        sendMode: "strict-receive",
+        slippageBps: 100,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it("shows quote errors and blocks review when no path is available", async () => {
+    const user = userEvent.setup();
+    pathMocks.fetchPathQuote.mockRejectedValue(
+      new Error("No conversion path is available for this asset pair."),
+    );
+    renderWizard();
+
+    await goToCrossAssetAmountStep(user);
+
+    expect(await screen.findByTestId("path-quote-error")).toHaveTextContent(
+      /No conversion path is available/,
+    );
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    expect(
+      screen.queryByText(/Step 3: Review & Sign Transaction/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("re-quotes on op_under_dest_min and updates the review before retrying", async () => {
+    const user = userEvent.setup();
+    pathMocks.fetchPathQuote
+      .mockResolvedValueOnce(makeQuote())
+      .mockResolvedValueOnce(makeQuote({ destinationAmount: "260" }));
+    const submitSpy = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Transaction failed: op_under_dest_min"))
+      .mockResolvedValueOnce({
+        id: "pay-requote",
+        txHash: "TXN-REQUOTE",
+        recipient: VALID_RECIPIENT,
+        senderAddress: CONNECTED_SENDER,
+        assetCode: "USDC",
+        amount: "100",
+        destinationAssetCode: "XLM",
+        destinationAmount: "257.4",
+        feeXlm: "0.00001",
+        networkId: "stellar",
+        createdAt: new Date().toISOString(),
+        status: "Completed",
+      } satisfies CreatePaymentResult);
+    renderWizard({ onSubmitPayment: submitSpy });
+
+    await goToCrossAssetAmountStep(user);
+    await screen.findByTestId("quote-bounds", {}, { timeout: 2000 });
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    await screen.findByText(/Step 3: Review & Sign Transaction/i);
+
+    await user.click(
+      screen.getByRole("button", { name: /Sign & Send Payment/i }),
+    );
+    expect(
+      await screen.findByText(/A fresh quote has been loaded/i),
+    ).toBeInTheDocument();
+    expect(pathMocks.fetchPathQuote).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(screen.getByTestId("review-receive-amount")).toHaveTextContent(
+        "257.4 XLM",
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: /Try Again/i }));
+    await screen.findByText(/Payment Sent Successfully/i);
+    expect(submitSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ destinationAmount: "257.4" }),
+      expect.anything(),
+    );
+  });
+
+  it("refreshes a quote older than 30s before signing", async () => {
+    const user = userEvent.setup();
+    const staleQuote = makeQuote({
+      destinationAmount: "250",
+      fetchedAt: Date.now() - 31_000,
+    });
+    const freshQuote = makeQuote({ destinationAmount: "240" });
+    pathMocks.fetchPathQuote
+      .mockResolvedValueOnce(staleQuote)
+      .mockResolvedValueOnce(freshQuote);
+    const submitSpy = vi.fn().mockResolvedValue({
+      id: "pay-fresh",
+      txHash: "TXN-FRESH",
+      recipient: VALID_RECIPIENT,
+      senderAddress: CONNECTED_SENDER,
+      assetCode: "USDC",
+      amount: "100",
+      destinationAssetCode: "XLM",
+      destinationAmount: "237.6",
+      feeXlm: "0.00001",
+      networkId: "stellar",
+      createdAt: new Date().toISOString(),
+      status: "Completed",
+    } satisfies CreatePaymentResult);
+    renderWizard({ onSubmitPayment: submitSpy });
+
+    await goToCrossAssetAmountStep(user);
+    await screen.findByTestId("quote-bounds", {}, { timeout: 2000 });
+    await user.click(screen.getByRole("button", { name: /Review Payment/i }));
+    await screen.findByText(/Step 3: Review & Sign Transaction/i);
+
+    await user.click(
+      screen.getByRole("button", { name: /Sign & Send Payment/i }),
+    );
+    await screen.findByText(/Payment Sent Successfully/i);
+    expect(pathMocks.fetchPathQuote).toHaveBeenCalledTimes(2);
+    expect(submitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ destinationAmount: "237.6" }),
+      expect.anything(),
+    );
   });
 });

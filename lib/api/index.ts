@@ -68,6 +68,7 @@ export type {
   CreatePaymentOptions,
   CreatePaymentResult,
   PaymentErrorCode,
+  PaymentSendMode,
   RecentRecipient,
 } from "./payments";
 

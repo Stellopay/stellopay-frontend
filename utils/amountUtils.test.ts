@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addAmounts,
+  applySlippage,
   checkSpendableBalance,
   compareAmounts,
   DEFAULT_BASE_FEE_XLM,
@@ -132,6 +133,38 @@ describe("compareAmounts", () => {
     expect(compareAmounts("10.0000001", "10.0000002")).toBe(-1);
     expect(compareAmounts("10.50", "10.5000000")).toBe(0);
     expect(compareAmounts("100", "99.9999999")).toBe(1);
+  });
+});
+
+describe("applySlippage", () => {
+  it("floors destMin at 7-decimal stroop precision", () => {
+    // 100.1234567 * (1 - 0.01) = 99.122222133 -> floor 99.1222221
+    expect(applySlippage("100.1234567", 100, "min")).toBe("99.1222221");
+    // 0.0000001 with 1% slippage floors to zero stroops
+    expect(applySlippage("0.0000001", 100, "min")).toBe("0");
+    expect(applySlippage("1.0000000", 0, "min")).toBe("1");
+  });
+
+  it("ceils sendMax at 7-decimal stroop precision", () => {
+    // 100.1234567 * (1 + 0.01) = 101.124691267 -> ceil 101.1246913
+    expect(applySlippage("100.1234567", 100, "max")).toBe("101.1246913");
+    // Exact product does not round up an extra stroop
+    expect(applySlippage("1.0000000", 100, "max")).toBe("1.01");
+    expect(applySlippage("0.5", 50, "max")).toBe("0.5025");
+  });
+
+  it("handles 0% and large tolerances using bigint math", () => {
+    expect(applySlippage("12345.6789012", 0, "max")).toBe("12345.6789012");
+    expect(applySlippage("999.9999999", 5000, "min")).toBe("499.9999999");
+    expect(applySlippage("1", 10_000, "min")).toBe("0");
+  });
+
+  it("rejects invalid slippage and amounts", () => {
+    expect(() => applySlippage("1", -1)).toThrow(RangeError);
+    expect(() => applySlippage("1", 10_001)).toThrow(RangeError);
+    expect(() => applySlippage("1", 1.5)).toThrow(RangeError);
+    expect(() => applySlippage("abc", 100)).toThrow(/Invalid amount/);
+    expect(() => applySlippage("1.12345678", 100)).toThrow(/Invalid amount/);
   });
 });
 
