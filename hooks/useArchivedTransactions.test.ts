@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useArchivedTransactions } from "./useArchivedTransactions";
-import { safeStorage } from "utils/safeStorage";
+import { safeStorage } from "@/utils/safeStorage";
 
 describe("useArchivedTransactions", () => {
   beforeEach(() => {
-    safeStorage.clear();
+    safeStorage.removeItem("stellopay_archived_transactions_addr1");
   });
 
   it("starts with empty archived ids and showArchived false", () => {

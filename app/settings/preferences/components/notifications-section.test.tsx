@@ -1,17 +1,120 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useForm, FormProvider } from "react-hook-form";
 import NotificationsSection, {
   DEFAULT_NOTIFICATION_SETTINGS,
-  DIGEST_FREQUENCY_LABELS,
+  countActiveNotifications,
+  migrateNotificationSettings,
+  type NotificationSettingsState,
+  type NotificationTypeKey,
 } from "./notifications-section";
 
 const TestWrapper = ({ children }: { children: React.ReactNode }) => {
   const methods = useForm();
   return <FormProvider {...methods}>{children}</FormProvider>;
 };
+
+function getDesktopMatrix() {
+  return within(screen.getByTestId("notif-matrix-desktop"));
+}
+
+const TYPE_LABELS: Record<NotificationTypeKey, string> = {
+  transactionAlerts: "Transaction alerts",
+  securityAlerts: "Security notifications",
+  productUpdates: "Product updates",
+  marketing: "Marketing and announcements",
+};
+
+function desktopCheckbox(typeKey: NotificationTypeKey, channel: string) {
+  const label = TYPE_LABELS[typeKey];
+  const pattern = new RegExp(`${label}.*${channel}`, "i");
+  return getDesktopMatrix().getByRole("checkbox", { name: pattern });
+}
+
+function allDesktopCheckboxes() {
+  return getDesktopMatrix().getAllByRole("checkbox");
+}
+
+describe("migrateNotificationSettings", () => {
+  it("returns defaults for null, undefined, primitives, and arrays", () => {
+    expect(migrateNotificationSettings(null)).toEqual(
+      DEFAULT_NOTIFICATION_SETTINGS,
+    );
+    expect(migrateNotificationSettings(undefined)).toEqual(
+      DEFAULT_NOTIFICATION_SETTINGS,
+    );
+    expect(migrateNotificationSettings("invalid")).toEqual(
+      DEFAULT_NOTIFICATION_SETTINGS,
+    );
+    expect(migrateNotificationSettings([])).toEqual(
+      DEFAULT_NOTIFICATION_SETTINGS,
+    );
+  });
+
+  it("migrates legacy flat boolean shape into nested channel preferences", () => {
+    const legacy = {
+      transactionAlerts: true,
+      securityAlerts: true,
+      productUpdates: false,
+      marketing: true,
+      emailChannel: true,
+      pushChannel: false,
+      smsChannel: true,
+      emailDigestFrequency: "daily",
+      pushDigestFrequency: "weekly",
+    };
+
+    expect(migrateNotificationSettings(legacy)).toEqual({
+      transactionAlerts: { email: true, push: false, sms: true },
+      securityAlerts: { email: true, push: false, sms: true },
+      productUpdates: { email: false, push: false, sms: false },
+      marketing: { email: true, push: false, sms: true },
+      emailDigestFrequency: "daily",
+      pushDigestFrequency: "weekly",
+      smsDigestFrequency: "immediate",
+    });
+  });
+
+  it("preserves nested shape and fills missing digest frequencies with defaults", () => {
+    const nested = {
+      transactionAlerts: { email: false, push: true, sms: true },
+      securityAlerts: { email: true, push: true, sms: false },
+      productUpdates: { email: false, push: false, sms: false },
+      marketing: { email: true, push: false, sms: false },
+      emailDigestFrequency: "weekly",
+      pushDigestFrequency: "invalid-value",
+    };
+
+    expect(migrateNotificationSettings(nested)).toEqual({
+      transactionAlerts: { email: false, push: true, sms: true },
+      securityAlerts: { email: true, push: true, sms: false },
+      productUpdates: { email: false, push: false, sms: false },
+      marketing: { email: true, push: false, sms: false },
+      emailDigestFrequency: "weekly",
+      pushDigestFrequency: "immediate",
+      smsDigestFrequency: "immediate",
+    });
+  });
+});
+
+describe("countActiveNotifications", () => {
+  it("counts enabled type-channel pairs and excludes digest frequencies", () => {
+    expect(countActiveNotifications(DEFAULT_NOTIFICATION_SETTINGS)).toBe(6);
+
+    const custom: NotificationSettingsState = {
+      transactionAlerts: { email: true, push: true, sms: true },
+      securityAlerts: { email: true, push: false, sms: false },
+      productUpdates: { email: false, push: false, sms: false },
+      marketing: { email: false, push: false, sms: false },
+      emailDigestFrequency: "daily",
+      pushDigestFrequency: "weekly",
+      smsDigestFrequency: "daily",
+    };
+    expect(countActiveNotifications(custom)).toBe(4);
+  });
+});
 
 describe("NotificationsSection", () => {
   beforeEach(() => {
@@ -24,11 +127,37 @@ describe("NotificationsSection", () => {
     vi.restoreAllMocks();
   });
 
-  it("hydrates from localStorage on mount", () => {
-    const customSettings = {
+  it("renders 12 checkboxes (4 types x 3 channels) in the desktop matrix with table semantics", () => {
+    render(
+      <TestWrapper>
+        <NotificationsSection />
+      </TestWrapper>,
+    );
+
+    const table = screen.getByRole("table", {
+      name: /Notification type and delivery channel matrix/i,
+    });
+    expect(table).toBeInTheDocument();
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(4);
+    expect(allDesktopCheckboxes()).toHaveLength(12);
+  });
+
+  it("renders mobile stacked layout with 12 labelled checkboxes", () => {
+    render(
+      <TestWrapper>
+        <NotificationsSection />
+      </TestWrapper>,
+    );
+
+    const mobileContainer = screen.getByTestId("notif-matrix-mobile");
+    const mobileCheckboxes = within(mobileContainer).getAllByRole("checkbox");
+    expect(mobileCheckboxes).toHaveLength(12);
+  });
+
+  it("hydrates nested settings from localStorage on mount", () => {
+    const customSettings: NotificationSettingsState = {
       ...DEFAULT_NOTIFICATION_SETTINGS,
-      marketing: true, // Not default
-      emailChannel: false, // Not default
+      marketing: { email: true, push: false, sms: true },
     };
     localStorage.setItem(
       "notification_preferences",
@@ -41,26 +170,19 @@ describe("NotificationsSection", () => {
       </TestWrapper>,
     );
 
-    // In many UI libraries, a toggle is a switch or checkbox.
-    // If this fails to find by role "switch", we might need "checkbox"
-    const marketingToggle = screen.getByRole("switch", {
-      name: /Marketing and announcements/i,
-    });
-    expect(marketingToggle).toBeChecked();
-
-    const emailToggle = screen.getByRole("switch", { name: /Email/i });
-    expect(emailToggle).not.toBeChecked();
+    expect(desktopCheckbox("marketing", "email")).toBeChecked();
+    expect(desktopCheckbox("marketing", "push")).not.toBeChecked();
+    expect(desktopCheckbox("marketing", "sms")).toBeChecked();
   });
 
-  it("merges new digest frequency defaults when loading older stored payloads", () => {
-    // Simulate an older stored payload missing digest frequency fields
+  it("migrates legacy flat localStorage payload on mount", () => {
     const oldPayload = {
       transactionAlerts: true,
       securityAlerts: true,
-      productUpdates: true,
-      marketing: false,
+      productUpdates: false,
+      marketing: true,
       emailChannel: true,
-      pushChannel: true,
+      pushChannel: false,
       smsChannel: false,
     };
     localStorage.setItem(
@@ -74,15 +196,33 @@ describe("NotificationsSection", () => {
       </TestWrapper>,
     );
 
-    // The email digest selector should default to "immediate"
-    const immediateRadio = screen.getByTestId("digest-email-immediate");
-    expect(immediateRadio).toBeChecked();
+    expect(desktopCheckbox("transactionAlerts", "email")).toBeChecked();
+    expect(desktopCheckbox("transactionAlerts", "push")).not.toBeChecked();
+    expect(desktopCheckbox("marketing", "email")).toBeChecked();
+    expect(desktopCheckbox("productUpdates", "email")).not.toBeChecked();
+    expect(screen.getByTestId("digest-email-immediate")).toBeChecked();
+  });
+
+  it("updates setting when a checkbox is clicked", async () => {
+    render(
+      <TestWrapper>
+        <NotificationsSection />
+      </TestWrapper>,
+    );
+
+    const smsCheckbox = desktopCheckbox("transactionAlerts", "sms");
+    expect(smsCheckbox).not.toBeChecked();
+
+    await userEvent.click(smsCheckbox);
+    expect(smsCheckbox).toBeChecked();
+
+    await userEvent.click(smsCheckbox);
+    expect(smsCheckbox).not.toBeChecked();
   });
 
   it("handles successful save via mock API", async () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:3000";
 
-    // Mock fetch to succeed with a slight delay so we can observe 'Saving...'
     const fetchSpy = vi.spyOn(global, "fetch").mockImplementation(() => {
       return new Promise((resolve) => {
         setTimeout(
@@ -103,13 +243,11 @@ describe("NotificationsSection", () => {
     });
     await userEvent.click(saveButton);
 
-    // Should show loading state
     expect(
       screen.getByRole("button", { name: /Saving.../i }),
     ).toBeInTheDocument();
     expect(saveButton).toBeDisabled();
 
-    // Wait for success
     await waitFor(
       () => {
         expect(
@@ -129,7 +267,6 @@ describe("NotificationsSection", () => {
       }),
     );
 
-    // Verify localStorage was updated
     expect(localStorage.getItem("notification_preferences")).toEqual(
       JSON.stringify(DEFAULT_NOTIFICATION_SETTINGS),
     );
@@ -138,7 +275,6 @@ describe("NotificationsSection", () => {
   it("handles failed save via mock API", async () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:3000";
 
-    // Mock fetch to fail with a slight delay
     vi.spyOn(global, "fetch").mockImplementation(() => {
       return new Promise((resolve) => {
         setTimeout(() => resolve({ ok: false } as Response), 100);
@@ -156,7 +292,6 @@ describe("NotificationsSection", () => {
     });
     await userEvent.click(saveButton);
 
-    // Wait for error
     await waitFor(
       () => {
         expect(
@@ -168,7 +303,6 @@ describe("NotificationsSection", () => {
   });
 
   it("falls back to timer mock if no BASE_URL", async () => {
-    // No BASE_URL set
     render(
       <TestWrapper>
         <NotificationsSection />
@@ -179,12 +313,8 @@ describe("NotificationsSection", () => {
       name: /Save notification settings/i,
     });
 
-    // Change a toggle so we can test the object saved
-    const marketingToggle = screen.getByRole("switch", {
-      name: /Marketing and announcements/i,
-    });
-    await userEvent.click(marketingToggle);
-
+    const marketingEmail = desktopCheckbox("marketing", "email");
+    await userEvent.click(marketingEmail);
     await userEvent.click(saveButton);
 
     await waitFor(() => {
@@ -198,7 +328,7 @@ describe("NotificationsSection", () => {
     const stored = JSON.parse(
       localStorage.getItem("notification_preferences") || "{}",
     );
-    expect(stored.marketing).toBe(true);
+    expect(stored.marketing.email).toBe(true);
   });
 });
 
@@ -215,14 +345,14 @@ describe("NotificationsSection – digest frequency", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders digest frequency selectors for each enabled channel", () => {
+  it("renders digest frequency selectors for each active channel", () => {
     render(
       <TestWrapper>
         <NotificationsSection />
       </TestWrapper>,
     );
 
-    // Email and push channels are enabled by default
+    // Email and push have enabled types by default
     expect(
       screen.getByTestId("digest-email-immediate"),
     ).toBeInTheDocument();
@@ -230,22 +360,20 @@ describe("NotificationsSection – digest frequency", () => {
       screen.getByTestId("digest-push-immediate"),
     ).toBeInTheDocument();
 
-    // SMS channel is disabled by default, so its selector is hidden
+    // SMS has no enabled types by default, so its selector is hidden
     expect(
       screen.queryByTestId("digest-sms-immediate"),
     ).not.toBeInTheDocument();
   });
 
-  it("shows SMS digest selector when SMS channel is enabled", async () => {
+  it("shows SMS digest selector when any SMS notification is enabled", async () => {
     render(
       <TestWrapper>
         <NotificationsSection />
       </TestWrapper>,
     );
 
-    // Enable SMS channel
-    const smsToggle = screen.getByRole("switch", { name: /SMS fallback/i });
-    await userEvent.click(smsToggle);
+    await userEvent.click(desktopCheckbox("securityAlerts", "sms"));
 
     expect(
       screen.getByTestId("digest-sms-immediate"),
@@ -259,9 +387,7 @@ describe("NotificationsSection – digest frequency", () => {
       </TestWrapper>,
     );
 
-    // Select "Daily digest" for email
-    const dailyRadio = screen.getByTestId("digest-email-daily");
-    await userEvent.click(dailyRadio);
+    await userEvent.click(screen.getByTestId("digest-email-daily"));
 
     const saveButton = screen.getByRole("button", {
       name: /Save notification settings/i,
@@ -301,9 +427,7 @@ describe("NotificationsSection – digest frequency", () => {
       </TestWrapper>,
     );
 
-    // Select "Weekly digest" for email
-    const weeklyRadio = screen.getByTestId("digest-email-weekly");
-    await userEvent.click(weeklyRadio);
+    await userEvent.click(screen.getByTestId("digest-email-weekly"));
 
     const saveButton = screen.getByRole("button", {
       name: /Save notification settings/i,
@@ -327,51 +451,6 @@ describe("NotificationsSection – digest frequency", () => {
     expect(body.emailDigestFrequency).toBe("weekly");
   });
 
-  it("disables per-event toggles when a digest frequency is selected", async () => {
-    render(
-      <TestWrapper>
-        <NotificationsSection />
-      </TestWrapper>,
-    );
-
-    // Select "Daily digest" for email
-    const dailyRadio = screen.getByTestId("digest-email-daily");
-    await userEvent.click(dailyRadio);
-
-    // Per-event toggles should now be disabled
-    const transactionToggle = screen.getByRole("switch", {
-      name: /Transaction alerts/i,
-    });
-    expect(transactionToggle).toBeDisabled();
-
-    const securityToggle = screen.getByRole("switch", {
-      name: /Security notifications/i,
-    });
-    expect(securityToggle).toBeDisabled();
-  });
-
-  it("re-enables per-event toggles when switching back to immediate", async () => {
-    render(
-      <TestWrapper>
-        <NotificationsSection />
-      </TestWrapper>,
-    );
-
-    // Select "Weekly digest" for email, then back to "Immediate"
-    const weeklyRadio = screen.getByTestId("digest-email-weekly");
-    await userEvent.click(weeklyRadio);
-
-    const transactionToggle = screen.getByRole("switch", {
-      name: /Transaction alerts/i,
-    });
-    expect(transactionToggle).toBeDisabled();
-
-    const immediateRadio = screen.getByTestId("digest-email-immediate");
-    await userEvent.click(immediateRadio);
-
-    expect(transactionToggle).not.toBeDisabled();
-  });
-
   it("applies digest frequencies to all channels independently", async () => {
     render(
       <TestWrapper>
@@ -379,38 +458,33 @@ describe("NotificationsSection – digest frequency", () => {
       </TestWrapper>,
     );
 
-    // Enable SMS first
-    const smsToggle = screen.getByRole("switch", { name: /SMS fallback/i });
-    await userEvent.click(smsToggle);
+    // Enable SMS for one type
+    await userEvent.click(desktopCheckbox("transactionAlerts", "sms"));
 
-    // Email → daily, Push → weekly, SMS → daily
     await userEvent.click(screen.getByTestId("digest-email-daily"));
     await userEvent.click(screen.getByTestId("digest-push-weekly"));
     await userEvent.click(screen.getByTestId("digest-sms-daily"));
 
-    // All three should reflect their selected values
     expect(screen.getByTestId("digest-email-daily")).toBeChecked();
     expect(screen.getByTestId("digest-push-weekly")).toBeChecked();
     expect(screen.getByTestId("digest-sms-daily")).toBeChecked();
   });
 
-  it("hides digest selector when its channel is disabled", async () => {
+  it("hides digest selector when all notification types for that channel are disabled", async () => {
     render(
       <TestWrapper>
         <NotificationsSection />
       </TestWrapper>,
     );
 
-    // Email has a digest selector visible
     expect(
       screen.getByTestId("digest-email-immediate"),
     ).toBeInTheDocument();
 
-    // Turn off email channel (accessible name is "Email, enabled")
-    const emailToggle = screen.getByRole("switch", { name: /Email/i });
-    await userEvent.click(emailToggle);
+    await userEvent.click(desktopCheckbox("transactionAlerts", "email"));
+    await userEvent.click(desktopCheckbox("securityAlerts", "email"));
+    await userEvent.click(desktopCheckbox("productUpdates", "email"));
 
-    // Digest selector should disappear
     expect(
       screen.queryByTestId("digest-email-immediate"),
     ).not.toBeInTheDocument();

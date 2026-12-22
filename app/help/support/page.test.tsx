@@ -11,10 +11,14 @@ import * as demoData from "@/lib/demo-data-support";
 import { safeStorage } from "@/utils/safeStorage";
 
 const push = vi.fn();
+const mockSearchParamsGet = vi.hoisted(() =>
+  vi.fn((): string | null => null),
+);
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: vi.fn() }),
   usePathname: () => "/help/support",
+  useSearchParams: () => ({ get: mockSearchParamsGet }),
 }));
 
 vi.mock("sonner", () => ({
@@ -68,6 +72,7 @@ vi.mock("@/components/help-support/ticket-status-widget", () => ({
 describe("Support Page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSearchParamsGet.mockReturnValue(null);
     safeStorage.setItem("stellopay_help_coach_mark_dismissed", "true");
   });
 
@@ -153,6 +158,21 @@ describe("Support Page - Search", () => {
     // 4 static category cards + however many filtered topic cards match
     const cards = screen.getAllByTestId("faq-card");
     expect(cards.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("prefills the search input and filters results from the URL query", () => {
+    mockSearchParamsGet.mockReturnValue("payment");
+
+    render(<SupportPage />);
+    screen.getByText("Client FAQ").click();
+
+    expect(screen.getByRole("searchbox")).toHaveValue("payment");
+    expect(screen.getByText(/Showing \d+ results?/)).toBeInTheDocument();
+    expect(
+      screen.getAllByTestId("faq-card").some(
+        (card) => card.getAttribute("data-highlight-query") === "payment",
+      ),
+    ).toBe(true);
   });
 
   it("should clear search when clear button clicked", async () => {

@@ -1,15 +1,49 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import AuditLogTab from "./audit-log-tab";
 import { AuditEvent } from "@/types/audit";
 import * as auditLogModule from "@/lib/audit-log";
+import * as sorobanAuditModule from "@/lib/soroban/audit";
+import type { LifecycleAuditEntry } from "@/lib/soroban/audit";
 import { safeStorage } from "@/utils/safeStorage";
+
+vi.mock("@/lib/soroban/audit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/soroban/audit")>();
+  return {
+    ...actual,
+    getAuditEntriesByEmployer: vi.fn(),
+    getAuditRetention: vi.fn(),
+  };
+});
+
+const EMPLOYER_ADDRESS =
+  "GB2WXYZ6J5K7UABH4GJ6Y5K7UABH4GJ6Y5K7UABH4GJ6Y5K7UABH4GJ6";
+
+function makeChainEntry(
+  id: number,
+  event: LifecycleAuditEntry["event"] = "AgreementCreated",
+  agreementId = "42",
+): LifecycleAuditEntry {
+  return {
+    id,
+    timestamp: 1764000000 + id,
+    actor: EMPLOYER_ADDRESS,
+    event,
+    agreementId,
+    subject: null,
+    amount: null,
+    externalLogId: null,
+  };
+}
 
 describe("AuditLogTab component", () => {
   beforeEach(() => {
     safeStorage.removeItem(auditLogModule.AUDIT_LOG_STORAGE_KEY);
     vi.restoreAllMocks();
+    vi.mocked(sorobanAuditModule.getAuditEntriesByEmployer).mockReset();
+    vi.mocked(sorobanAuditModule.getAuditRetention).mockReset();
+    vi.mocked(sorobanAuditModule.getAuditRetention).mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -133,5 +167,168 @@ describe("AuditLogTab component", () => {
 
     expect(() => render(<AuditLogTab />)).not.toThrow();
     expect(screen.getByText(/no audit events recorded/i)).toBeInTheDocument();
+  });
+
+  describe("on-chain audit trail", () => {
+    it("loads on-chain entries for the employer, shows retention and links to agreement detail", async () => {
+      vi.mocked(sorobanAuditModule.getAuditEntriesByEmployer).mockResolvedValue({
+        entries: [makeChainEntry(1)],
+        nextStartId: 2,
+      });
+      vi.mocked(sorobanAuditModule.getAuditRetention).mockResolvedValue(250);
+
+      render(
+        <AuditLogTab
+          initialEvents={[]}
+          employerAddress={EMPLOYER_ADDRESS}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+
+      expect(
+        await screen.findByText(/Agreement #42 created/i),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          sorobanAuditModule.getAuditEntriesByEmployer,
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            employer: EMPLOYER_ADDRESS,
+            startId: 1,
+            limit: 10,
+          }),
+        );
+      });
+      expect(sorobanAuditModule.getAuditRetention).toHaveBeenCalledWith(
+        expect.objectContaining({ networkId: "testnet" }),
+      );
+      expect(
+        await screen.findByText(/latest 250 lifecycle audit entries/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: /view agreement #42/i }),
+      ).toHaveAttribute("href", "/contracts/42");
+      expect(
+        screen.getByRole("button", { name: "On-chain" }),
+      ).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("pages through on-chain entries using next_start_id and shows unlimited retention", async () => {
+      vi.mocked(sorobanAuditModule.getAuditEntriesByEmployer)
+        .mockResolvedValueOnce({
+          entries: [makeChainEntry(1, "AgreementCreated")],
+          nextStartId: 9,
+        })
+        .mockResolvedValueOnce({
+          entries: [makeChainEntry(9, "AgreementActivated")],
+          nextStartId: null,
+        });
+      vi.mocked(sorobanAuditModule.getAuditRetention).mockResolvedValue(0);
+
+      render(
+        <AuditLogTab
+          initialEvents={[]}
+          employerAddress={EMPLOYER_ADDRESS}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+      expect(
+        await screen.findByText(/Agreement #42 created/i),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(/on-chain audit retention: unlimited/i),
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByLabelText("Next on-chain page"));
+
+      expect(
+        await screen.findByText(/Agreement #42 activated/i),
+      ).toBeInTheDocument();
+      expect(
+        sorobanAuditModule.getAuditEntriesByEmployer,
+      ).toHaveBeenLastCalledWith(
+        expect.objectContaining({ startId: 9, limit: 10 }),
+      );
+      expect(screen.getByText(/on-chain page 2 \(end of log\)/i)).toBeInTheDocument();
+      expect(screen.getByLabelText("Next on-chain page")).toBeDisabled();
+    });
+
+    it("filters on-chain entries with the same type and keyword filters as local events", () => {
+      const chainEvents = sorobanAuditModule.mapLifecycleEntriesToAuditEvents([
+        makeChainEntry(1, "AgreementCreated"),
+        makeChainEntry(2, "AgreementActivated"),
+      ]);
+
+      render(
+        <AuditLogTab
+          initialEvents={[]}
+          initialChainEvents={chainEvents}
+          employerAddress={EMPLOYER_ADDRESS}
+          initialAuditRetention={0}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+      expect(screen.getByText(/Agreement #42 created/i)).toBeInTheDocument();
+      expect(screen.getByText(/Agreement #42 activated/i)).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/filter by event type/i), {
+        target: { value: "agreement_activated" },
+      });
+
+      expect(screen.getByText(/Agreement #42 activated/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Agreement #42 created/i)).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(/filter by event type/i), {
+        target: { value: "all" },
+      });
+      fireEvent.change(screen.getByLabelText(/filter audit events by keyword/i), {
+        target: { value: "42 created" },
+      });
+
+      expect(screen.getByText(/Agreement #42 created/i)).toBeInTheDocument();
+      expect(screen.queryByText(/Agreement #42 activated/i)).not.toBeInTheDocument();
+    });
+
+    it("asks the user to connect a wallet before loading on-chain entries", () => {
+      render(<AuditLogTab initialEvents={[]} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+
+      expect(
+        screen.getByText(/connect a wallet to view on-chain audit entries/i),
+      ).toBeInTheDocument();
+      expect(
+        sorobanAuditModule.getAuditEntriesByEmployer,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("exports the filtered on-chain entries through downloadAuditEventsCsv", () => {
+      const chainEvents = sorobanAuditModule.mapLifecycleEntriesToAuditEvents([
+        makeChainEntry(1, "AgreementCreated"),
+      ]);
+      const downloadSpy = vi
+        .spyOn(auditLogModule, "downloadAuditEventsCsv")
+        .mockImplementation(() => {});
+
+      render(
+        <AuditLogTab
+          initialEvents={[]}
+          initialChainEvents={chainEvents}
+          employerAddress={EMPLOYER_ADDRESS}
+          initialAuditRetention={25}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "On-chain" }));
+      fireEvent.click(screen.getByLabelText(/export audit log to csv/i));
+
+      expect(downloadSpy).toHaveBeenCalledWith(chainEvents);
+      expect(
+        screen.getByText(/On-chain audit log CSV exported successfully/i),
+      ).toBeInTheDocument();
+    });
   });
 });
