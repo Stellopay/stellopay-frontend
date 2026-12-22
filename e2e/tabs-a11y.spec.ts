@@ -11,9 +11,13 @@ import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 test.describe("Tabs — roving-tabindex keyboard navigation", () => {
-  test.beforeEach(async ({ page }) => {
-    // Navigate to the settings page which uses the Tabs component
-    await page.goto("/");
+  test.beforeEach(async ({ page, context, baseURL }) => {
+    // The settings page uses the Tabs component and is behind the session
+    // check in middleware.ts, so sign in with the session cookie it accepts.
+    await context.addCookies([
+      { name: "stellopay:session", value: "e2e", url: baseURL ?? "http://127.0.0.1:3000" },
+    ]);
+    await page.goto("/settings/preferences");
     // Wait for the tabs to be fully rendered
     await page.waitForSelector('[data-slot="tabs"]');
   });
@@ -137,9 +141,12 @@ test.describe("Tabs — roving-tabindex keyboard navigation", () => {
       await expect(secondPanel).toBeVisible();
       await expect(secondPanel).not.toHaveAttribute("aria-hidden", "true");
 
-      // The first tabpanel should be hidden
+      // The first tabpanel should be hidden from everyone. Radix marks
+      // inactive panels with the `hidden` attribute, which also removes them
+      // from the accessibility tree, rather than aria-hidden="true".
       const firstPanel = page.locator('[data-slot="tabs-content"]').first();
-      await expect(firstPanel).toHaveAttribute("aria-hidden", "true");
+      await expect(firstPanel).toBeHidden();
+      await expect(firstPanel).toHaveAttribute("hidden", "");
     }
   });
 

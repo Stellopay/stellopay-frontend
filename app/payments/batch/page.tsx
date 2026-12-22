@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useTransition, useId, useMemo, useEffect } from "react";
+import { useState, useRef, useTransition, useId } from "react";
 import {
   Upload,
   Download,
@@ -15,77 +15,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import {
-  validateUploadedFile,
-  MAX_FILE_SIZE_BYTES,
-} from "@/utils/file-validation";
+import { validateUploadedFile, MAX_FILE_SIZE_BYTES } from "@/utils/file-validation";
 import { parseCsvChunked } from "@/utils/csvParse";
 import {
   validateBatchData,
   generateErrorReportCsv,
   getBatchTemplateCsv,
-  BATCH_MEMO_NOTE,
   MAX_BATCH_ROWS,
-  type BatchValidationResult,
-  type BatchPaymentRowValidation,
+  BatchValidationResult,
+  stroopsToAmountString,
+  parseAmountToStroops,
 } from "@/lib/batch-payments";
 import { downloadCsvContent } from "@/utils/csvUtils";
-import {
-  submitBatch,
-  isPaymentsMockEnabled,
-  type SubmitBatchResponse,
-} from "@/lib/api/payments";
+import { submitBatch, SubmitBatchResponse } from "@/lib/api/payments";
 import { truncateStellarAddress } from "@/utils/stellarAddress";
-import { useOptionalWallet } from "@/context/wallet-context";
-import {
-  calculateBatchTotals,
-  chunkBatch,
-  clearBatchProgress,
-  computeBatchHash,
-  countSubmittedChunks,
-  createBatchProgress,
-  generateBatchResultCsv,
-  getNextPendingChunkIndex,
-  loadBatchProgress,
-  loadLatestBatchPointer,
-  type BatchChunk,
-  type BatchProgress,
-} from "@/lib/stellar/batch";
-import { submitBatchChunks } from "@/lib/stellar/submit";
-import { signFreighterTransaction } from "@/lib/stellar/freighter";
-
-function statusBadgeVariant(
-  status: string,
-): "default" | "secondary" | "destructive" | "outline" {
-  switch (status) {
-    case "submitted":
-      return "default";
-    case "failed":
-      return "destructive";
-    case "signing":
-      return "secondary";
-    default:
-      return "outline";
-  }
-}
-
-function chunkStatusLabel(status: string): string {
-  switch (status) {
-    case "submitted":
-      return "Submitted";
-    case "failed":
-      return "Failed";
-    case "signing":
-      return "Signing";
-    default:
-      return "Pending";
-  }
-}
 
 export default function BatchPayrollPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [, startTransition] = useTransition();
-  const wallet = useOptionalWallet();
 
   const [isDragging, setIsDragging] = useState(false);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -93,115 +40,24 @@ export default function BatchPayrollPage() {
   const [isParsing, setIsParsing] = useState(false);
   const [parseProgress, setParseProgress] = useState(0);
 
-  const [validationResult, setValidationResult] =
-    useState<BatchValidationResult | null>(null);
-  const [excludedRowNumbers, setExcludedRowNumbers] = useState<Set<number>>(
-    new Set(),
-  );
-  const [progress, setProgress] = useState<BatchProgress | null>(null);
+  const [validationResult, setValidationResult] = useState<BatchValidationResult | null>(null);
+  const [excludedRowNumbers, setExcludedRowNumbers] = useState<Set<number>>(new Set());
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitSuccess, setSubmitSuccess] = useState<SubmitBatchResponse | null>(
-    null,
-  );
-  const [submitResultMessage, setSubmitResultMessage] = useState<string | null>(
-    null,
-  );
+  const [submitSuccess, setSubmitSuccess] = useState<SubmitBatchResponse | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const fileInputId = useId();
 
-  const activeValidRows = useMemo(
-    () =>
-      validationResult
-        ? validationResult.rows.filter(
-            (r) => r.isValid && !excludedRowNumbers.has(r.rowNumber),
-          )
-        : [],
-    [validationResult, excludedRowNumbers],
-  );
-
-  const chunks = useMemo<BatchChunk[]>(
-    () => chunkBatch(activeValidRows),
-    [activeValidRows],
-  );
-
-  const batchHash = useMemo(
-    () => (activeValidRows.length > 0 ? computeBatchHash(activeValidRows) : ""),
-    [activeValidRows],
-  );
-
-  const activeTotalsByAsset = useMemo(
-    () => calculateBatchTotals(activeValidRows),
-    [activeValidRows],
-  );
-
-  // Restore the most recent batch after a reload so the user can resume.
-  useEffect(() => {
-    const pointer = loadLatestBatchPointer();
-    if (!pointer) return;
-    const saved = loadBatchProgress(pointer.batchHash);
-    if (!saved || !saved.rows || saved.rows.length === 0) return;
-
-    const restoredRows: BatchPaymentRowValidation[] = saved.rows.map((row) => ({
-      rowNumber: row.rowNumber,
-      data: { ...row },
-      isValid: true,
-      errors: [],
-    }));
-    setFileName(saved.batchName ?? pointer.batchName ?? "restored-batch.csv");
-    setValidationResult({
-      rows: restoredRows,
-      totalRows: restoredRows.length,
-      validCount: restoredRows.length,
-      invalidCount: 0,
-      duplicateCount: 0,
-      totalsByAsset: calculateBatchTotals(saved.rows),
-      headerErrors: [],
-    });
-    setProgress(saved);
-  }, []);
-
-  // Load/initialise persisted progress whenever the active batch changes.
-  useEffect(() => {
-    if (activeValidRows.length === 0 || !batchHash) {
-      setProgress(null);
-      return;
-    }
-    const saved = loadBatchProgress(batchHash);
-    if (saved && saved.chunks.length === chunks.length) {
-      setProgress(saved);
-      return;
-    }
-    setProgress(
-      createBatchProgress(activeValidRows, chunks, {
-        batchHash,
-        ...(fileName ? { batchName: fileName } : {}),
-      }),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [batchHash]);
-
-  const submittedChunks = progress ? countSubmittedChunks(progress) : 0;
-  const nextPendingChunkIndex = progress
-    ? getNextPendingChunkIndex(progress)
-    : -1;
-  const hasPartialProgress =
-    Boolean(progress) &&
-    submittedChunks > 0 &&
-    nextPendingChunkIndex !== -1;
-  const allChunksSubmitted =
-    chunks.length > 0 && nextPendingChunkIndex === -1 && submittedChunks > 0;
-
+  // Handle file selection and validation
   async function handleFile(file: File) {
     setFileError(null);
     setSubmitSuccess(null);
-    setSubmitResultMessage(null);
     setSubmitError(null);
     setValidationResult(null);
     setExcludedRowNumbers(new Set());
-    setProgress(null);
 
+    // 1. Validate file by content, size, and structure before parsing
     const validation = await validateUploadedFile(file, {
       allowedTypes: ["text/csv"],
       structuralKind: "csv",
@@ -218,8 +74,10 @@ export default function BatchPayrollPage() {
 
     try {
       const text = await file.text();
+
+      // 2. Strict chunked parsing to prevent UI blocking
       const parsed = await parseCsvChunked(text, {
-        maxRows: MAX_BATCH_ROWS + 1,
+        maxRows: MAX_BATCH_ROWS + 1, // account for header
         onProgress: (p) => setParseProgress(p),
       });
 
@@ -230,13 +88,12 @@ export default function BatchPayrollPage() {
       }
 
       if (parsed.rows.length > MAX_BATCH_ROWS) {
-        setFileError(
-          `Batch exceeds maximum allowed size of ${MAX_BATCH_ROWS} rows.`,
-        );
+        setFileError(`Batch exceeds maximum allowed size of ${MAX_BATCH_ROWS} rows.`);
         setIsParsing(false);
         return;
       }
 
+      // 3. Batch validation and duplicate detection
       startTransition(() => {
         const result = validateBatchData(parsed.headers, parsed.rows);
         setValidationResult(result);
@@ -281,9 +138,7 @@ export default function BatchPayrollPage() {
 
   function excludeAllInvalidRows() {
     if (!validationResult) return;
-    const invalidRows = validationResult.rows
-      .filter((r) => !r.isValid)
-      .map((r) => r.rowNumber);
+    const invalidRows = validationResult.rows.filter((r) => !r.isValid).map((r) => r.rowNumber);
     setExcludedRowNumbers(new Set(invalidRows));
   }
 
@@ -299,22 +154,12 @@ export default function BatchPayrollPage() {
     downloadCsvContent(`${fileName || "batch"}-errors.csv`, errorCsv);
   }
 
-  function handleDownloadResults() {
-    if (!progress || activeValidRows.length === 0) return;
-    const csv = generateBatchResultCsv(activeValidRows, chunks, progress);
-    const baseName = (fileName || "batch").replace(/\.csv$/i, "");
-    downloadCsvContent(`${baseName}-results.csv`, csv);
-  }
-
   function handleReset() {
-    if (batchHash) clearBatchProgress(batchHash);
     setFileName(null);
     setFileError(null);
     setValidationResult(null);
     setExcludedRowNumbers(new Set());
-    setProgress(null);
     setSubmitSuccess(null);
-    setSubmitResultMessage(null);
     setSubmitError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -323,6 +168,12 @@ export default function BatchPayrollPage() {
 
   async function handleSubmitBatch() {
     if (!validationResult) return;
+
+    // Filter rows that are both valid and not excluded
+    const activeValidRows = validationResult.rows.filter(
+      (r) => r.isValid && !excludedRowNumbers.has(r.rowNumber),
+    );
+
     if (activeValidRows.length === 0) {
       setSubmitError("No valid rows selected for batch payment.");
       return;
@@ -331,55 +182,20 @@ export default function BatchPayrollPage() {
     setIsSubmitting(true);
     setSubmitError(null);
     setSubmitSuccess(null);
-    setSubmitResultMessage(null);
-
-    const useMock = isPaymentsMockEnabled() || wallet === null;
 
     try {
-      if (useMock) {
-        const response = await submitBatch({
-          items: activeValidRows.map((r) => ({
-            address: r.data.address,
-            amount: r.data.amount,
-            asset: r.data.asset,
-            memo: r.data.memo || undefined,
-          })),
-          batchName: fileName || "Payroll Batch",
-        });
-        setSubmitSuccess(response);
-        return;
-      }
-
-      if (!wallet?.address) {
-        setSubmitError(
-          "Connect a wallet before submitting a live batch payment.",
-        );
-        return;
-      }
-
-      const result = await submitBatchChunks({
-        rows: activeValidRows,
-        sourceAccount: wallet.address,
-        network: wallet.network,
-        signTransaction: (xdr, opts) =>
-          signFreighterTransaction(xdr, opts.networkPassphrase, opts.address),
-        initialProgress: progress,
+      const payload = {
+        items: activeValidRows.map((r) => ({
+          address: r.data.address,
+          amount: r.data.amount,
+          asset: r.data.asset,
+          memo: r.data.memo || undefined,
+        })),
         batchName: fileName || "Payroll Batch",
-        onProgress: (nextProgress) => setProgress(nextProgress),
-      });
+      };
 
-      setProgress(result.progress);
-
-      if (result.completed) {
-        setSubmitResultMessage(
-          `Submitted ${result.progress.chunks.length} transaction(s) for ${activeValidRows.length} payments.`,
-        );
-      } else {
-        const code = result.resultCode ? ` (${result.resultCode})` : "";
-        setSubmitError(
-          `Chunk ${(result.failedChunkIndex ?? result.nextChunkIndex) + 1} failed${code}: ${result.error ?? "Submission failed."} Earlier chunks were kept. Use Resume to send only the remaining chunks.`,
-        );
-      }
+      const response = await submitBatch(payload);
+      setSubmitSuccess(response);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Submission failed.";
       setSubmitError(msg);
@@ -388,16 +204,31 @@ export default function BatchPayrollPage() {
     }
   }
 
+  // Active totals calculation
+  const activeValidRows = validationResult
+    ? validationResult.rows.filter((r) => r.isValid && !excludedRowNumbers.has(r.rowNumber))
+    : [];
+
+  const activeTotalsByAsset = activeValidRows.reduce((acc, row) => {
+    const asset = row.data.asset;
+    try {
+      const stroops = parseAmountToStroops(row.data.amount);
+      const current = acc[asset] || 0n;
+      acc[asset] = current + stroops;
+    } catch {
+      // Ignore
+    }
+    return acc;
+  }, {} as Record<string, bigint>);
+
   return (
     <div className="container mx-auto px-4 py-8 max-w-7xl space-y-8">
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight text-white">
-            Batch Payroll Payments
-          </h1>
+          <h1 className="text-3xl font-bold tracking-tight text-white">Batch Payroll Payments</h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Import a CSV file to validate recipient addresses, verify exact
-            amounts, and submit bulk payroll.
+            Import a CSV file to validate recipient addresses, verify exact amounts, and submit bulk payroll.
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -422,6 +253,7 @@ export default function BatchPayrollPage() {
         </div>
       </div>
 
+      {/* Upload Zone */}
       {!validationResult && (
         <Card className="border-dashed border-2 border-zinc-700 bg-zinc-900/50 hover:bg-zinc-900/80 transition-colors">
           <CardContent className="p-8">
@@ -430,9 +262,7 @@ export default function BatchPayrollPage() {
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               className={`flex flex-col items-center justify-center p-8 text-center rounded-lg border border-dashed transition-all cursor-pointer ${
-                isDragging
-                  ? "border-purple-500 bg-purple-500/10"
-                  : "border-zinc-700"
+                isDragging ? "border-purple-500 bg-purple-500/10" : "border-zinc-700"
               }`}
               onClick={() => fileInputRef.current?.click()}
             >
@@ -443,12 +273,7 @@ export default function BatchPayrollPage() {
                 Drag and drop your payroll CSV here
               </h2>
               <p className="text-sm text-zinc-400 mb-4 max-w-md">
-                Files must be valid UTF-8 CSVs up to{" "}
-                {MAX_FILE_SIZE_BYTES / (1024 * 1024)}MB and max {MAX_BATCH_ROWS}{" "}
-                rows.
-              </p>
-              <p className="text-xs text-zinc-500 mb-4 max-w-lg">
-                {BATCH_MEMO_NOTE}
+                Files must be valid UTF-8 CSVs up to {MAX_FILE_SIZE_BYTES / (1024 * 1024)}MB and max {MAX_BATCH_ROWS} rows.
               </p>
 
               <input
@@ -489,9 +314,7 @@ export default function BatchPayrollPage() {
               >
                 <XCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
                 <div>
-                  <h4 className="font-semibold text-red-200">
-                    File Validation Failed
-                  </h4>
+                  <h4 className="font-semibold text-red-200">File Validation Failed</h4>
                   <p className="text-sm mt-0.5">{fileError}</p>
                 </div>
               </div>
@@ -500,39 +323,10 @@ export default function BatchPayrollPage() {
         </Card>
       )}
 
+      {/* Validation Summary and Controls */}
       {validationResult && (
         <div className="space-y-6">
-          {hasPartialProgress && (
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="resume-banner"
-              className="p-4 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-200 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <h4 className="font-semibold text-amber-100">
-                    Batch partially submitted
-                  </h4>
-                  <p className="text-sm mt-0.5">
-                    {submittedChunks} of {chunks.length} chunk(s) already
-                    succeeded. Resume from chunk {nextPendingChunkIndex + 1} to
-                    send only the remaining chunks without paying anyone twice.
-                  </p>
-                </div>
-              </div>
-              <Button
-                variant="default"
-                disabled={isSubmitting}
-                onClick={handleSubmitBatch}
-                className="bg-amber-600 hover:bg-amber-700 text-white"
-              >
-                Resume from chunk {nextPendingChunkIndex + 1}
-              </Button>
-            </div>
-          )}
-
+          {/* Summary Metric Cards */}
           <div
             role="status"
             aria-live="polite"
@@ -542,9 +336,7 @@ export default function BatchPayrollPage() {
               <CardContent className="p-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-zinc-400 font-medium">
-                      Total Rows
-                    </p>
+                    <p className="text-xs text-zinc-400 font-medium">Total Rows</p>
                     <p className="text-2xl font-bold text-white mt-1">
                       {validationResult.totalRows}
                     </p>
@@ -558,9 +350,7 @@ export default function BatchPayrollPage() {
               <CardContent className="p-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-zinc-400 font-medium">
-                      Valid Rows
-                    </p>
+                    <p className="text-xs text-zinc-400 font-medium">Valid Rows</p>
                     <p className="text-2xl font-bold text-emerald-400 mt-1">
                       {validationResult.validCount}
                     </p>
@@ -574,9 +364,7 @@ export default function BatchPayrollPage() {
               <CardContent className="p-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-zinc-400 font-medium">
-                      Invalid Rows
-                    </p>
+                    <p className="text-xs text-zinc-400 font-medium">Invalid Rows</p>
                     <p className="text-2xl font-bold text-red-400 mt-1">
                       {validationResult.invalidCount}
                     </p>
@@ -590,9 +378,7 @@ export default function BatchPayrollPage() {
               <CardContent className="p-5">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-xs text-zinc-400 font-medium">
-                      Duplicates Found
-                    </p>
+                    <p className="text-xs text-zinc-400 font-medium">Duplicates Found</p>
                     <p className="text-2xl font-bold text-amber-400 mt-1">
                       {validationResult.duplicateCount}
                     </p>
@@ -603,6 +389,7 @@ export default function BatchPayrollPage() {
             </Card>
           </div>
 
+          {/* Asset Totals Section */}
           <Card className="bg-zinc-900/90 border-zinc-800">
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-semibold text-white">
@@ -613,13 +400,12 @@ export default function BatchPayrollPage() {
               <div
                 role="status"
                 aria-live="polite"
-                data-testid="batch-summary"
                 className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3"
               >
                 {Object.keys(activeTotalsByAsset).length === 0 ? (
                   <p className="text-sm text-zinc-500">No active valid rows.</p>
                 ) : (
-                  Object.entries(activeTotalsByAsset).map(([asset, total]) => (
+                  Object.entries(activeTotalsByAsset).map(([asset, stroops]) => (
                     <div
                       key={asset}
                       className="p-3 rounded-lg bg-zinc-800/60 border border-zinc-700/50 flex justify-between items-center"
@@ -628,16 +414,16 @@ export default function BatchPayrollPage() {
                         {asset}
                       </span>
                       <span className="font-mono text-base font-bold text-white">
-                        {total.totalAmount}
+                        {stroopsToAmountString(stroops)}
                       </span>
                     </div>
                   ))
                 )}
               </div>
-              <p className="text-xs text-zinc-500 mt-3">{BATCH_MEMO_NOTE}</p>
             </CardContent>
           </Card>
 
+          {/* Action Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-lg bg-zinc-900 border border-zinc-800">
             <div className="flex items-center gap-3">
               {validationResult.invalidCount > 0 && (
@@ -659,27 +445,12 @@ export default function BatchPayrollPage() {
                   </Button>
                 </>
               )}
-              {(submittedChunks > 0 || progress) && (
-                <Button
-                  variant="outline"
-                  onClick={handleDownloadResults}
-                  disabled={activeValidRows.length === 0}
-                  className="flex items-center gap-2 border-zinc-700 text-zinc-200 hover:bg-zinc-800 text-xs sm:text-sm"
-                >
-                  <Download className="w-4 h-4" />
-                  Download Results CSV
-                </Button>
-              )}
             </div>
 
             <div className="flex items-center gap-3">
               <Button
                 variant="default"
-                disabled={
-                  isSubmitting ||
-                  activeValidRows.length === 0 ||
-                  allChunksSubmitted
-                }
+                disabled={isSubmitting || activeValidRows.length === 0}
                 onClick={handleSubmitBatch}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium flex items-center gap-2"
               >
@@ -688,15 +459,16 @@ export default function BatchPayrollPage() {
                     <Loader2 className="w-4 h-4 animate-spin" />
                     Submitting Batch...
                   </>
-                ) : hasPartialProgress ? (
-                  `Resume Batch (${activeValidRows.length} payments)`
                 ) : (
-                  `Submit Batch (${activeValidRows.length} payments)`
+                  <>
+                    Submit Batch ({activeValidRows.length} payments)
+                  </>
                 )}
               </Button>
             </div>
           </div>
 
+          {/* Submission Feedback */}
           {submitSuccess && (
             <div
               role="alert"
@@ -705,30 +477,11 @@ export default function BatchPayrollPage() {
             >
               <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
               <div>
-                <h4 className="font-semibold text-emerald-200">
-                  Batch Successfully Queued!
-                </h4>
+                <h4 className="font-semibold text-emerald-200">Batch Successfully Queued!</h4>
                 <p className="text-sm mt-0.5">{submitSuccess.message}</p>
                 <p className="text-xs text-emerald-400/80 mt-1 font-mono">
-                  Batch ID: {submitSuccess.batchId} | Time:{" "}
-                  {submitSuccess.submittedAt}
+                  Batch ID: {submitSuccess.batchId} | Time: {submitSuccess.submittedAt}
                 </p>
-              </div>
-            </div>
-          )}
-
-          {submitResultMessage && (
-            <div
-              role="alert"
-              aria-live="polite"
-              className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 flex items-start gap-3"
-            >
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <h4 className="font-semibold text-emerald-200">
-                  Batch Submitted Successfully!
-                </h4>
-                <p className="text-sm mt-0.5">{submitResultMessage}</p>
               </div>
             </div>
           )}
@@ -741,97 +494,17 @@ export default function BatchPayrollPage() {
             >
               <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
               <div>
-                <h4 className="font-semibold text-red-200">
-                  Batch Submission Failed
-                </h4>
+                <h4 className="font-semibold text-red-200">Batch Submission Failed</h4>
                 <p className="text-sm mt-0.5">{submitError}</p>
               </div>
             </div>
           )}
 
-          {chunks.length > 0 && (
-            <Card className="bg-zinc-900 border-zinc-800 overflow-hidden">
-              <CardHeader className="border-b border-zinc-800">
-                <CardTitle className="text-base font-semibold text-white flex items-center justify-between">
-                  <span>Transaction Chunks ({chunks.length})</span>
-                  <span className="text-xs text-zinc-400 font-normal">
-                    {submittedChunks} submitted
-                  </span>
-                </CardTitle>
-              </CardHeader>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-zinc-300">
-                  <thead className="bg-zinc-800/70 text-xs uppercase text-zinc-400 font-semibold border-b border-zinc-700/60">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Chunk</th>
-                      <th scope="col" className="px-4 py-3">Rows</th>
-                      <th scope="col" className="px-4 py-3">Operations</th>
-                      <th scope="col" className="px-4 py-3">Status</th>
-                      <th scope="col" className="px-4 py-3">Transaction Hash / Result</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800">
-                    {chunks.map((chunk) => {
-                      const chunkProgress =
-                        progress?.chunks.find((c) => c.index === chunk.index) ??
-                        progress?.chunks[chunk.index];
-                      const status = chunkProgress?.status ?? "pending";
-                      return (
-                        <tr
-                          key={chunk.index}
-                          data-testid={`chunk-row-${chunk.index}`}
-                          className="hover:bg-zinc-800/40 transition-colors"
-                        >
-                          <td className="px-4 py-3 font-mono text-xs text-zinc-400">
-                            #{chunk.index + 1}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs">
-                            {chunk.rowNumbers.join(", ")}
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs">
-                            {chunk.operationCount}
-                            {chunk.hasMemo ? (
-                              <span className="ml-2 text-purple-300">
-                                memo: {chunk.memo}
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="px-4 py-3 text-xs">
-                            <Badge variant={statusBadgeVariant(status)}>
-                              {chunkStatusLabel(status)}
-                            </Badge>
-                          </td>
-                          <td className="px-4 py-3 font-mono text-xs break-all">
-                            {chunkProgress?.txHash ? (
-                              <span title={chunkProgress.txHash}>
-                                {truncateStellarAddress(chunkProgress.txHash, 10, 10)}
-                              </span>
-                            ) : chunkProgress?.resultCode ? (
-                              <span className="text-red-300">
-                                {chunkProgress.resultCode}
-                                {chunkProgress.error
-                                  ? ` — ${chunkProgress.error}`
-                                  : ""}
-                              </span>
-                            ) : (
-                              <span className="text-zinc-500">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-
+          {/* Validation Table */}
           <Card className="bg-zinc-900 border-zinc-800 overflow-hidden">
             <CardHeader className="border-b border-zinc-800">
               <CardTitle className="text-base font-semibold text-white flex items-center justify-between">
-                <span>
-                  Row-by-Row Review ({validationResult.rows.length} rows)
-                </span>
+                <span>Row-by-Row Review ({validationResult.rows.length} rows)</span>
                 <span className="text-xs text-zinc-400 font-normal">
                   Excluded: {excludedRowNumbers.size} row(s)
                 </span>
@@ -853,6 +526,7 @@ export default function BatchPayrollPage() {
                 <tbody className="divide-y divide-zinc-800">
                   {validationResult.rows.map((row) => {
                     const isExcluded = excludedRowNumbers.has(row.rowNumber);
+
                     return (
                       <tr
                         key={row.rowNumber}
