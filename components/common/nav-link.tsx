@@ -8,7 +8,7 @@ import {
   SettinIcon,
   TransactionIcon,
 } from "@/public/svg/svg";
-import { Users } from "lucide-react";
+import { Users, Wallet } from "lucide-react";
 import { Bell } from "lucide-react";
 import { motion } from "framer-motion";
 import { ClipboardCheck, Scale } from "lucide-react";
@@ -57,6 +57,11 @@ export const NAV_LINKS: NavItem[] = [
     link: "Disputes",
     icon: (color: string) => <Scale color={color} size={20} />,
     route: "/disputes",
+    link: "Payroll",
+    icon: (color: string) => (
+      <Wallet className="h-5 w-5" style={{ color }} aria-hidden="true" />
+    ),
+    route: "/payroll",
   },
   {
     link: "Help/Support",
@@ -247,6 +252,13 @@ export const NavLink = () => {
       link: "Transactions",
       icon: (color: string) => <TransactionIcon color={color} />,
       route: "/transactions",
+    },
+    {
+      link: "Payroll",
+      icon: (color: string) => (
+        <Wallet className="h-5 w-5" style={{ color }} aria-hidden="true" />
+      ),
+      route: "/payroll",
     },
     {
       link: "Recipients",

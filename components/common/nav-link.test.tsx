@@ -98,6 +98,24 @@ describe("NavLink aria-current", () => {
     );
   });
 
+  it("lists Payroll once, linking to /payroll", () => {
+    render(<NavLink />);
+
+    const links = screen.getAllByRole("link", { name: "Payroll" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/payroll");
+  });
+
+  it("marks Payroll active on /payroll/[id]", () => {
+    mockPathname.value = "/payroll/7";
+    render(<NavLink />);
+
+    expect(screen.getByRole("link", { name: "Payroll" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("lists Notifications once, linking to /notifications", () => {
     render(<NavLink />);
 
