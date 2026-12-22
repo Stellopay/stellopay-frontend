@@ -96,7 +96,8 @@ export function VideoFacade({
             className="group absolute inset-0 w-full h-full focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-500 focus-visible:ring-offset-2 rounded-xl"
           >
             {/* Thumbnail */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
+            {thumb ? (
+              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={thumb}
                 alt={thumbnailAlt}
@@ -131,12 +132,13 @@ export function VideoFacade({
               </div>
             </div>
 
-            {/* "Click to play" label */}
+            {/* Visible "Play" label: kept as the start of the button's
+                accessible name ("Play <title>") to satisfy label-in-name. */}
             <span
               className="absolute bottom-4 left-1/2 -translate-x-1/2 text-white text-sm font-medium bg-black/50 px-3 py-1 rounded-full opacity-80 group-hover:opacity-100 transition-opacity"
               aria-hidden="true"
             >
-              Click to play
+              Play
             </span>
           </button>
         ) : (

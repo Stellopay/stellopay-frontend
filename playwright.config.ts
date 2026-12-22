@@ -2,6 +2,26 @@ import { defineConfig, devices } from "@playwright/test";
 
 // Retry twice in CI to absorb transient flakes; run clean locally.
 const isCI = !!process.env.CI;
+const baseURL = process.env.BASE_URL ?? "http://127.0.0.1:3000";
+
+// Most app routes sit behind the session check in middleware.ts. Start every
+// test with the demo session cookie it accepts; a spec that needs a signed-out
+// visitor can opt out with test.use({ storageState: { cookies: [], origins: [] } }).
+const demoSessionState = {
+  cookies: [
+    {
+      name: "stellopay:session",
+      value: "e2e",
+      domain: new URL(baseURL).hostname,
+      path: "/",
+      expires: -1,
+      httpOnly: false,
+      secure: false,
+      sameSite: "Lax" as const,
+    },
+  ],
+  origins: [],
+};
 
 export default defineConfig({
   testDir: ".",
@@ -11,11 +31,15 @@ export default defineConfig({
   // routinely needs more than the previous 60s budget.
   timeout: 180_000,
   retries: isCI ? 2 : 0,
+  // "list" prints one line per test so CI logs show progress; the HTML report
+  // feeds the workflow's playwright-report/ artifact upload on failure.
+  reporter: isCI ? [["list"], ["html", { open: "never" }]] : "list",
   // Keep workers:1 so independent tests don't race on the single dev server.
   fullyParallel: false,
   workers: 1,
   use: {
-    baseURL: process.env.BASE_URL ?? "http://127.0.0.1:3000",
+    baseURL,
+    storageState: demoSessionState,
     trace: "retain-on-failure",
   },
 

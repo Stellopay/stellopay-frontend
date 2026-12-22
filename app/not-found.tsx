@@ -15,20 +15,13 @@ const POPULAR_LINKS = [
 /**
  * Branded App Router 404 page for unknown Stellopay routes.
  *
- * Offers a search input that routes to the help/support search along with
+ * Offers a search input (a plain GET form, so it works without client-side
+ * JavaScript in this server component) that routes to the help/support
+ * search along with
  * popular-destination links so users who mistyped a URL can quickly find
  * what they were looking for.
  */
 export default function NotFound() {
-  const handleSearch = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-    const query = formData.get("search") as string;
-    if (query.trim()) {
-      window.location.href = `/help/support?q=${encodeURIComponent(query.trim())}`;
-    }
-  };
-
   return (
     <main
       id="main-content"
@@ -48,7 +41,8 @@ export default function NotFound() {
 
         {/* ── Search input ─────────────────────────────────────────── */}
         <form
-          onSubmit={handleSearch}
+          action="/help/support"
+          method="get"
           className="mt-8 w-full max-w-md"
           role="search"
           aria-label="Search help center"
@@ -57,7 +51,8 @@ export default function NotFound() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <Input
               type="search"
-              name="search"
+              name="q"
+              required
               placeholder="Search help center…"
               className="h-11 w-full pl-10 pr-4 rounded-xl border-border bg-background text-sm focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] transition-[color,box-shadow]"
               aria-label="Search help topics"
