@@ -1,6 +1,11 @@
 /**
+ * Soroban network configuration.
  * @file lib/soroban/config.ts
  *
+ * The RBAC integration only activates when a network has an RBAC contract id
+ * configured. Network-specific env vars take precedence over the generic
+ * `NEXT_PUBLIC_RBAC_CONTRACT_ID` fallback so mainnet and testnet deployments
+ * can never accidentally share the same contract.
  * Per-network Soroban RPC and StelloPay contract configuration.
  *
  * Reads `NEXT_PUBLIC_SOROBAN_RPC_URL_<NET>` and
@@ -18,6 +23,7 @@ import type { Network } from "@/types/wallet";
 /** Network IDs supported by StelloPay's Soroban configuration. */
 export type SorobanNetworkId = "stellar" | "testnet" | "futurenet";
 
+export const STELLAR_NETWORK_PASSPHRASES: Record<SorobanNetworkId, string> = {
 /**
  * Resolved Soroban configuration for a single Stellar network.
  *
@@ -44,22 +50,70 @@ export const SOROBAN_NETWORK_PASSPHRASES: Record<SorobanNetworkId, string> = {
   futurenet: "Test SDF Future Network ; October 2022",
 };
 
+export const SOROBAN_RPC_URLS: Record<SorobanNetworkId, string> = {
+  stellar: "https://mainnet.sorobanrpc.com",
+  testnet: "https://soroban-testnet.stellar.org",
+  futurenet: "https://rpc-futurenet.stellar.org",
+};
+
+export const SOROBAN_HORIZON_URLS: Record<SorobanNetworkId, string> = {
+  stellar: "https://horizon.stellar.org",
+  testnet: "https://horizon-testnet.stellar.org",
+  futurenet: "https://horizon-futurenet.stellar.org",
+};
+
+export function isSorobanNetworkId(id: string): id is SorobanNetworkId {
+  return Object.prototype.hasOwnProperty.call(SOROBAN_RPC_URLS, id);
 interface RawNetworkEnv {
   rpcUrl: string | undefined;
   contractId: string | undefined;
 }
 
+export function getNetworkPassphrase(networkId: string): string {
+  const key: SorobanNetworkId = isSorobanNetworkId(networkId)
+    ? networkId
+    : "stellar";
+  return (
+    process.env.NEXT_PUBLIC_SOROBAN_NETWORK_PASSPHRASE?.trim() ||
+    STELLAR_NETWORK_PASSPHRASES[key]
+  );
+}
 const CONTRACT_ID_PATTERN = /^C[A-Z2-7]{55}$/;
 
+export function getSorobanRpcUrl(networkId: string): string {
+  const override = process.env.NEXT_PUBLIC_SOROBAN_RPC_URL?.trim();
+  if (override) return override;
+  const key: SorobanNetworkId = isSorobanNetworkId(networkId)
+    ? networkId
+    : "stellar";
+  return SOROBAN_RPC_URLS[key];
+}
+
+export function getSorobanHorizonUrl(networkId: string): string {
+  const override = process.env.NEXT_PUBLIC_HORIZON_URL?.trim();
+  if (override) return override;
+  const key: SorobanNetworkId = isSorobanNetworkId(networkId)
+    ? networkId
+    : "stellar";
+  return SOROBAN_HORIZON_URLS[key];
+}
+
+function readEnv(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
 /** Returns true when `id` matches a supported Soroban network identifier. */
 export function isSorobanNetworkId(id: string): id is SorobanNetworkId {
   return Object.prototype.hasOwnProperty.call(SOROBAN_NETWORK_PASSPHRASES, id);
 }
 
 /**
+ * Resolves the configured RBAC contract id for a network, or `null` when RBAC
+ * is not configured (in which case the app falls back to its local role).
  * Validates and checks whether a URL points to a loopback host where plain
  * `http:` is acceptable for local Soroban nodes / quickstart containers.
  */
+export function getRbacContractId(networkId: string): string | null {
+  const networkKey = networkId.toUpperCase();
 export function isLoopbackHttpUrl(urlString: string): boolean {
   try {
     const url = new URL(urlString);
@@ -72,6 +126,15 @@ export function isLoopbackHttpUrl(urlString: string): boolean {
   }
 }
 
+  if (networkKey === "STELLAR" || networkKey === "MAINNET" || networkKey === "PUBLIC") {
+    const specific = readEnv(process.env.NEXT_PUBLIC_RBAC_CONTRACT_ID_STELLAR);
+    if (specific) return specific;
+  } else if (networkKey === "TESTNET") {
+    const specific = readEnv(process.env.NEXT_PUBLIC_RBAC_CONTRACT_ID_TESTNET);
+    if (specific) return specific;
+  } else if (networkKey === "FUTURENET") {
+    const specific = readEnv(process.env.NEXT_PUBLIC_RBAC_CONTRACT_ID_FUTURENET);
+    if (specific) return specific;
 /**
  * Validates and normalizes an RPC URL. Returns `null` when missing, malformed,
  * containing credentials, or using a disallowed protocol.
@@ -87,6 +150,7 @@ function normalizeRpcUrl(raw: string | undefined): string | null {
     return null;
   }
 
+  return readEnv(process.env.NEXT_PUBLIC_RBAC_CONTRACT_ID);
   const isLoopback =
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
   const protocolAllowed =

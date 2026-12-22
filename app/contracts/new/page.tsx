@@ -25,6 +25,7 @@ import {
 } from "@/types/contract";
 import { formatMinorUnits, parseMoneyToMinorUnits } from "@/utils/moneyUtils";
 import { cn } from "@/utils/commonUtils";
+import { useContractWriteGuard } from "@/hooks/useContractWriteGuard";
 
 const STEPS = ["Parties", "Terms", "Milestones", "Review"] as const;
 
@@ -81,6 +82,7 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 export default function NewContractPage() {
   const router = useRouter();
   const { address, network } = useWallet();
+  const writeGuard = useContractWriteGuard();
   const account = createAccountScope(network.id, address);
   const [stepIndex, setStepIndex] = useState(0);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -154,6 +156,12 @@ export default function NewContractPage() {
   };
 
   const submit = (formValues: ContractWizardValues) => {
+    if (writeGuard.disabled) {
+      setStepError(
+        writeGuard.reason ?? "Contract writes are disabled.",
+      );
+      return;
+    }
     const parsed = contractWizardSchema.safeParse(formValues);
     if (!parsed.success) {
       setStepError("Review the highlighted fields before creating the contract.");
@@ -646,7 +654,13 @@ export default function NewContractPage() {
               Continue
             </Button>
           ) : (
-            <Button type="submit">Create draft contract</Button>
+            <Button
+              type="submit"
+              disabled={writeGuard.disabled}
+              title={writeGuard.reason ?? undefined}
+            >
+              Create draft contract
+            </Button>
           )}
           <Button type="button" variant="ghost" asChild>
             <Link href="/contracts">Cancel</Link>

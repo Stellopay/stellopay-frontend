@@ -14,6 +14,14 @@ import { parseTransactionDate } from "@/utils/date-utils";
 import { startOfDayUTC, type ParsedTimeWindow } from "@/utils/analyticsTimeWindow";
 import { escapeCsvField } from "@/utils/csvUtils";
 
+type ReportTransaction = Omit<
+  TransactionProps,
+  "amount" | "status" | "tokenIcon"
+> & {
+  amount: string | number;
+  status: string;
+};
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -60,7 +68,7 @@ export interface ReportData {
   periodBuckets: PeriodBucket[];
   assetBreakdown: AssetBreakdown[];
   counterpartyBreakdown: CounterpartyBreakdown[];
-  filteredTransactions: TransactionProps[];
+  filteredTransactions: ReportTransaction[];
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +98,7 @@ function isIncoming(amount: string | number | undefined): boolean {
 }
 
 /** Parse a transaction's date string to a Date or null. */
-function txDate(tx: TransactionProps): Date | null {
+function txDate(tx: ReportTransaction): Date | null {
   // TransactionProps.date is "MMM dd, yyyy" format (e.g. "Apr 12, 2023")
   return parseTransactionDate(tx.date);
 }
@@ -153,9 +161,9 @@ function bucketLabel(key: string, groupBy: GroupBy): string {
  * Transactions with unparseable dates are excluded.
  */
 export function filterByTimeWindow(
-  transactions: TransactionProps[],
+  transactions: ReportTransaction[],
   window: ParsedTimeWindow,
-): TransactionProps[] {
+): ReportTransaction[] {
   const fromMs = window.from.getTime();
   const toMs = window.to.getTime() + 86_400_000 - 1; // inclusive end of day
 
@@ -175,7 +183,7 @@ export function filterByTimeWindow(
  * Compute the summary totals (total in, total out, net flow, fees, count)
  * using integer minor-unit arithmetic to avoid float drift.
  */
-export function computeSummary(transactions: TransactionProps[]): ReportSummary {
+export function computeSummary(transactions: ReportTransaction[]): ReportSummary {
   let inCents = 0;
   let outCents = 0;
   let feeCents = 0;
@@ -208,7 +216,7 @@ export function computeSummary(transactions: TransactionProps[]): ReportSummary 
  * computed in integer cents.
  */
 export function groupByPeriod(
-  transactions: TransactionProps[],
+  transactions: ReportTransaction[],
   groupBy: GroupBy,
 ): PeriodBucket[] {
   const buckets = new Map<string, { inCents: number; outCents: number; count: number }>();
@@ -253,7 +261,7 @@ export function groupByPeriod(
 /**
  * Group transactions by asset (token) with totals computed in integer cents.
  */
-export function groupByAsset(transactions: TransactionProps[]): AssetBreakdown[] {
+export function groupByAsset(transactions: ReportTransaction[]): AssetBreakdown[] {
   const groups = new Map<string, { inCents: number; outCents: number; count: number }>();
 
   for (const tx of transactions) {
@@ -293,7 +301,7 @@ export function groupByAsset(transactions: TransactionProps[]): AssetBreakdown[]
  * Group transactions by counterparty with totals computed in integer cents.
  * Falls back to the `address` field when `counterparty` is not set.
  */
-export function groupByCounterparty(transactions: TransactionProps[]): CounterpartyBreakdown[] {
+export function groupByCounterparty(transactions: ReportTransaction[]): CounterpartyBreakdown[] {
   const groups = new Map<string, { inCents: number; outCents: number; count: number }>();
 
   for (const tx of transactions) {
@@ -349,7 +357,7 @@ export function topCounterparties(
  * Build a complete report from transactions and a time window.
  */
 export function buildReport(
-  transactions: TransactionProps[],
+  transactions: ReportTransaction[],
   window: ParsedTimeWindow,
   groupBy: GroupBy = "day",
 ): ReportData {
@@ -383,7 +391,7 @@ const REPORT_CSV_HEADERS = [
  * Generate a CSV string from filtered transactions, reusing `escapeCsvField`
  * from `utils/csvUtils.ts` for injection-safe escaping.
  */
-export function generateReportCsv(transactions: TransactionProps[]): string {
+export function generateReportCsv(transactions: ReportTransaction[]): string {
   const rows = transactions.map((tx) =>
     [
       tx.date,

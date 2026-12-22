@@ -66,7 +66,8 @@ export interface AppLayoutProps {
  * itemsPerPage defaults to 10; onPageChange is optional (read-only mode).
  */
 export interface TransactionsPaginationProps {
-  totalItems: number;
+  /** `null` when the backend cannot report an exact total. */
+  totalItems: number | null;
   currentPage?: number;
   itemsPerPage?: number;
   onPageChange?: (page: number) => void;

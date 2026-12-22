@@ -98,6 +98,25 @@ Unit tests npm run test Vitest with coverage
 Unit tests (watch) npm run test:watch Vitest in watch mode
 E2E tests npm run test:e2e Playwright (npx playwright test)
 Format npm run prettier Prettier write
+
+### E2E tests without a live backend
+
+The default Playwright matrix intercepts backend-shaped requests in-browser
+using the shared fixture in `e2e/fixtures/` (`test.ts` + `api-mocks.ts`, typed
+against `lib/api/*`). No backend or seeded data is required for
+`npm run test:e2e`.
+
+- Specs tagged `@backend` (currently `e2e/backend-live.spec.ts`) are excluded
+  from the default projects via `grepInvert` in `playwright.config.ts`. Run
+  them against a live backend with
+  `E2E_BACKEND=1 NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:3000/api npx playwright test --project=backend`.
+- `@visual` specs (`tests/dark-mode-screenshots.spec.ts`) are also excluded
+  until their screenshot baselines are committed; regenerate them with
+  `npx playwright test tests/dark-mode-screenshots.spec.ts --update-snapshots`.
+- In CI (`CI=true`), `playwright.config.ts` runs 4 workers in parallel; local
+  runs stay at 1 worker.
+
+See `docs/PLAYWRIGHT_E2E_A11Y.md` for the full inventory and #1399 notes.
 Wallet and network state
 The connected wallet and the active network live in a single React context, WalletProvider, declared in context/wallet-context.tsx. The provider is wrapped around the entire app in the App Router (app/layout.tsx), so every surface that needs to know which account or network is active reads from the same source of truth.
 
