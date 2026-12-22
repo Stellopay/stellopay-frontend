@@ -285,11 +285,13 @@ export function generateErrorReportCsv(invalidRows: BatchPaymentRowValidation[])
   return rows.map((r) => r.join(",")).join("\n");
 }
 
-/**
- * Returns a downloadable template CSV string with valid sample payroll rows.
- */
+/** Note shown in the UI and at the top of the downloadable CSV template. */
+export const BATCH_MEMO_NOTE =
+  "Rows with a memo are submitted as single-operation transactions because Stellar memos apply per transaction.";
+
 export function getBatchTemplateCsv(): string {
   return [
+    `# ${BATCH_MEMO_NOTE}`,
     "address,amount,asset,memo",
     "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF,1500.50,USDC,Jan Payroll",
     "GAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHV4,2350.00,USDC,Jan Payroll",
