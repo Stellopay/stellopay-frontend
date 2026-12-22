@@ -25,10 +25,19 @@ import {
   createPayment,
   DEFAULT_ACCOUNT_BALANCES,
   DEFAULT_RECENT_RECIPIENTS,
+  isMockPaymentsEnabled,
+  mapHorizonAccountToAssetBalances,
+  submitPayment,
   type AccountAssetBalance,
   type CreatePaymentResult,
   type RecentRecipient,
 } from "@/lib/api/payments";
+import {
+  getAccount,
+  HorizonAccountNotFoundError,
+  isHorizonNetworkId,
+} from "@/lib/stellar/horizon";
+import { FreighterUserRejectedError } from "@/lib/stellar/freighter";
 import {
   addAmounts,
   checkSpendableBalance,
@@ -40,6 +49,11 @@ import {
   isValidStellarAddress,
   truncateStellarAddress,
 } from "@/utils/stellarAddress";
+import {
+  checkRecipientAccount,
+  evaluateRecipientPayment,
+  type RecipientAccountStatus,
+} from "@/lib/stellar/recipient-check";
 import { cn } from "@/utils/commonUtils";
 import { Button } from "@/components/ui/button";
 import {
@@ -88,7 +102,9 @@ export interface NewPaymentPageProps {
    */
   hasTransactionDetailRoute?: boolean;
   /**
-   * Optional custom submit handler (defaults to `createPayment` from `lib/api/payments`).
+   * Optional custom submit handler. Defaults to `submitPayment` (real Freighter
+   * signing + Horizon submission) or `createPayment` when
+   * `NEXT_PUBLIC_PAYMENTS_MOCK=true`.
    */
   onSubmitPayment?: typeof createPayment;
 }
@@ -179,26 +195,106 @@ export function createPaymentFormSchema(
 }
 
 export default function NewPaymentPage({
-  balances = DEFAULT_ACCOUNT_BALANCES,
+  balances: providedBalances,
   recentRecipients = DEFAULT_RECENT_RECIPIENTS,
   hasTransactionDetailRoute = false,
-  onSubmitPayment = createPayment,
+  onSubmitPayment,
 }: NewPaymentPageProps = {}) {
   const { address, network, getActionState } = useWallet();
   const signActionState = getActionState("signTransaction");
+  const mockPaymentsEnabled = isMockPaymentsEnabled();
 
   const [currentStep, setCurrentStep] = useState<WizardStep>("recipient");
   const [paymentResult, setPaymentResult] =
     useState<CreatePaymentResult | null>(null);
+  const [recipientStatus, setRecipientStatus] =
+    useState<RecipientAccountStatus | null>(null);
+  const [signingCancelled, setSigningCancelled] = useState(false);
+  const [liveBalances, setLiveBalances] = useState<
+    readonly AccountAssetBalance[] | null
+  >(null);
+  const [balancesLoading, setBalancesLoading] = useState(false);
+  const [balancesError, setBalancesError] = useState<string | null>(null);
   const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const balances = useMemo<readonly AccountAssetBalance[]>(() => {
+    if (providedBalances) return providedBalances;
+    if (mockPaymentsEnabled) return DEFAULT_ACCOUNT_BALANCES;
+    return liveBalances ?? [];
+  }, [providedBalances, mockPaymentsEnabled, liveBalances]);
+
+  const submitPaymentHandler = onSubmitPayment
+    ? onSubmitPayment
+    : mockPaymentsEnabled
+      ? createPayment
+      : submitPayment;
+
+  useEffect(() => {
+    if (providedBalances || mockPaymentsEnabled) {
+      setBalancesLoading(false);
+      setBalancesError(null);
+      return;
+    }
+
+    if (!address) {
+      setLiveBalances([]);
+      setBalancesLoading(false);
+      setBalancesError(null);
+      return;
+    }
+
+    if (!isHorizonNetworkId(network.id)) {
+      setLiveBalances([]);
+      setBalancesLoading(false);
+      setBalancesError(`Account balances are unavailable on network "${network.id}".`);
+      return;
+    }
+
+    const controller = new AbortController();
+    setBalancesLoading(true);
+    setBalancesError(null);
+
+    getAccount(address, network, controller.signal)
+      .then((account) => {
+        setLiveBalances(mapHorizonAccountToAssetBalances(account));
+      })
+      .catch((error: unknown) => {
+        if (
+          controller.signal.aborted ||
+          (error instanceof DOMException && error.name === "AbortError")
+        ) {
+          return;
+        }
+        if (error instanceof HorizonAccountNotFoundError) {
+          setLiveBalances([]);
+          setBalancesError(
+            "Your account is not funded on this network yet.",
+          );
+          return;
+        }
+        setLiveBalances([]);
+        setBalancesError(
+          error instanceof Error
+            ? error.message
+            : "Could not load your Stellar account balances.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setBalancesLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [address, network, providedBalances, mockPaymentsEnabled]);
 
   const schema = useMemo(
     () => createPaymentFormSchema(address, balances),
     [address, balances],
   );
 
-  const defaultAssetCode = balances[0]?.code ?? "USDC";
+  const defaultAssetCode = balances[0]?.code ?? "XLM";
 
   const form = useForm<PaymentFormValues>({
     resolver: zodResolver(schema),
@@ -214,6 +310,7 @@ export default function NewPaymentPage({
   const {
     register,
     watch,
+    getValues,
     setValue,
     trigger,
     reset: resetForm,
@@ -225,12 +322,54 @@ export default function NewPaymentPage({
   const watchedAssetCode = watch("assetCode");
   const watchedAmount = watch("amount");
 
+  // Keep the selected asset valid once live balances finish loading.
+  useEffect(() => {
+    if (balances.length === 0) return;
+    const current = getValues("assetCode");
+    const stillAvailable = balances.some(
+      (asset) => asset.code.toUpperCase() === current.trim().toUpperCase(),
+    );
+    if (!stillAvailable) {
+      setValue("assetCode", balances[0].code, { shouldValidate: false });
+    }
+  }, [balances, getValues, setValue]);
+
   // Re-validate recipient and amount when connected wallet address changes
   useEffect(() => {
     if (watchedRecipient.trim().length > 0) {
       void trigger("recipient");
     }
   }, [address, watchedRecipient, trigger]);
+
+  // On-chain recipient verification (SEP-0029 memo, funding, trustlines)
+  useEffect(() => {
+    const trimmed = watchedRecipient.trim();
+    if (!trimmed || !isValidStellarAddress(trimmed)) {
+      setRecipientStatus(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    void checkRecipientAccount(trimmed, network, { signal: controller.signal })
+      .then((status) => {
+        if (active) setRecipientStatus(status);
+      })
+      .catch(() => {
+        if (active) setRecipientStatus(null);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [watchedRecipient, network]);
+
+  const recipientEval = useMemo(
+    () => evaluateRecipientPayment(recipientStatus, watchedAssetCode, watchedMemo),
+    [recipientStatus, watchedAssetCode, watchedMemo],
+  );
 
   // Track unsaved changes while the user has entered data and hasn't completed the payment
   const hasUnsavedInput =
@@ -306,15 +445,22 @@ export default function NewPaymentPage({
 
   const handleGoToAmount = async () => {
     const valid = await trigger(["recipient", "memo"]);
-    if (valid) {
-      setCurrentStep("amount");
+    if (!valid) return;
+    if (recipientEval.blocked && recipientEval.blockReason) {
+      form.setError("memo", {
+        type: "manual",
+        message: recipientEval.blockReason,
+      });
+      return;
     }
+    setCurrentStep("amount");
   };
 
   const handleGoToReview = async () => {
     const valid = await trigger(["assetCode", "amount"]);
     if (valid) {
       resetSubmitError();
+      setSigningCancelled(false);
       setCurrentStep("review");
     }
   };
@@ -384,7 +530,7 @@ export default function NewPaymentPage({
 
   const executePaymentSubmission = async () => {
     const currentSignState = getActionState("signTransaction");
-    if (!currentSignState.enabled || !address) {
+    if (!currentSignState.enabled || !address || recipientEval.blocked) {
       return;
     }
 
@@ -394,34 +540,58 @@ export default function NewPaymentPage({
         return;
       }
 
+      setSigningCancelled(false);
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
       const values = form.getValues();
-      const result = await onSubmitPayment(
-        {
-          senderAddress: address,
-          recipient: values.recipient,
-          assetCode: values.assetCode,
-          amount: values.amount,
-          ...(values.memo.trim() ? { memo: values.memo.trim() } : {}),
-          networkId: network.id,
-        },
-        {
-          signal: controller.signal,
-          balances,
-        },
+      const selectedForSubmit = balances.find(
+        (asset) =>
+          asset.code.toUpperCase() ===
+          values.assetCode.trim().toUpperCase(),
       );
+      const assetIssuer =
+        selectedForSubmit &&
+        selectedForSubmit.code.toUpperCase() !== "XLM" &&
+        selectedForSubmit.issuer.startsWith("G") &&
+        isValidStellarAddress(selectedForSubmit.issuer)
+          ? selectedForSubmit.issuer
+          : undefined;
 
-      clearDirty();
-      setPaymentResult(result);
-      setCurrentStep("result");
+      try {
+        const result = await submitPaymentHandler(
+          {
+            senderAddress: address,
+            recipient: values.recipient,
+            assetCode: values.assetCode,
+            amount: values.amount,
+            ...(assetIssuer ? { assetIssuer } : {}),
+            ...(values.memo.trim() ? { memo: values.memo.trim() } : {}),
+            networkId: network.id,
+          },
+          {
+            signal: controller.signal,
+            balances,
+          },
+        );
+
+        clearDirty();
+        setPaymentResult(result);
+        setCurrentStep("result");
+      } catch (error) {
+        if (error instanceof FreighterUserRejectedError) {
+          setSigningCancelled(true);
+          return;
+        }
+        throw error;
+      }
     });
   };
 
   const handleSendAnother = () => {
     resetSubmitError();
+    setSigningCancelled(false);
     setPaymentResult(null);
     resetForm({
       recipient: "",
@@ -621,13 +791,15 @@ export default function NewPaymentPage({
               )}
 
               <div className="space-y-2">
-                <Label htmlFor={memoInputId}>Memo (Optional)</Label>
+                <Label htmlFor={memoInputId} required={Boolean(recipientStatus?.memoRequired)}>
+                  {recipientStatus?.memoRequired ? "Memo (Required)" : "Memo (Optional)"}
+                </Label>
                 <Input
                   id={memoInputId}
                   type="text"
                   autoComplete="off"
                   placeholder="Invoice #1042 or reference note"
-                  error={Boolean(errors.memo)}
+                  error={Boolean(errors.memo) || recipientEval.blocked}
                   descriptionId={memoHintId}
                   errorId={memoErrorId}
                   {...register("memo")}
@@ -638,7 +810,17 @@ export default function NewPaymentPage({
                 >
                   Public Stellar text memo (up to 28 characters).
                 </p>
-                {errors.memo && (
+                {recipientEval.blocked && recipientEval.blockReason && (
+                  <div
+                    role="alert"
+                    data-testid="memo-required-block"
+                    className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{recipientEval.blockReason}</span>
+                  </div>
+                )}
+                {errors.memo && !recipientEval.blocked && (
                   <p
                     id={memoErrorId}
                     role="alert"
@@ -651,7 +833,7 @@ export default function NewPaymentPage({
             </CardContent>
 
             <CardFooter className="mt-6 flex justify-end border-t border-zinc-100 pt-6 dark:border-zinc-800">
-              <Button type="submit" size="lg">
+              <Button type="submit" size="lg" disabled={recipientEval.blocked}>
                 Continue to Amount
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
@@ -682,6 +864,24 @@ export default function NewPaymentPage({
             }}
           >
             <CardContent className="space-y-6">
+              {balancesLoading && (
+                <p
+                  role="status"
+                  data-testid="balances-loading"
+                  className="rounded-xl border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-950/30 dark:text-blue-200"
+                >
+                  Loading your Stellar account balances…
+                </p>
+              )}
+              {balancesError && (
+                <p
+                  role="alert"
+                  data-testid="balances-error"
+                  className="rounded-xl border border-red-200 bg-red-50/60 px-4 py-3 text-sm text-red-900 dark:border-red-500/30 dark:bg-red-950/30 dark:text-red-200"
+                >
+                  {balancesError}
+                </p>
+              )}
               <div className="space-y-2">
                 <Label htmlFor={assetSelectId} required>
                   Asset
@@ -708,6 +908,24 @@ export default function NewPaymentPage({
                   </p>
                 )}
               </div>
+
+              {recipientEval.warnings.length > 0 && (
+                <div
+                  role="status"
+                  data-testid="recipient-onchain-warnings"
+                  className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <ul className="space-y-1">
+                    {recipientEval.warnings.map((warning, idx) => (
+                      <li key={idx}>{warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {selectedAsset && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 text-xs dark:border-zinc-800 dark:bg-zinc-900/50">
@@ -910,6 +1128,35 @@ export default function NewPaymentPage({
               )}
             </dl>
 
+            {/* On-chain Recipient Warnings / Block */}
+            {recipientEval.blocked && recipientEval.blockReason && (
+              <div
+                role="alert"
+                className="flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200"
+              >
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>{recipientEval.blockReason}</span>
+              </div>
+            )}
+
+            {recipientEval.warnings.length > 0 && (
+              <div
+                role="status"
+                data-testid="review-onchain-warnings"
+                className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+                <ul className="space-y-1">
+                  {recipientEval.warnings.map((warning, idx) => (
+                    <li key={idx}>{warning}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Wallet Signing Capability Gating Notice */}
             {!signActionState.enabled && (
               <div
@@ -932,6 +1179,32 @@ export default function NewPaymentPage({
               </div>
             )}
 
+            {/* Freighter signature cancellation state */}
+            {signingCancelled && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="signing-cancelled-notice"
+                className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                <div className="space-y-1">
+                  <p className="font-semibold">Signature request cancelled</p>
+                  <p className="text-xs text-amber-800 dark:text-amber-300">
+                    No transaction was submitted. Review the details and click
+                    &quot;Sign &amp; Send Payment&quot; to try again.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSigningCancelled(false)}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            )}
+
             {/* Submission Error State */}
             {submitError && (
               <ErrorState
@@ -949,7 +1222,10 @@ export default function NewPaymentPage({
               variant="outline"
               size="lg"
               disabled={isSubmitting}
-              onClick={() => setCurrentStep("amount")}
+              onClick={() => {
+                setSigningCancelled(false);
+                setCurrentStep("amount");
+              }}
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Back
@@ -958,7 +1234,7 @@ export default function NewPaymentPage({
             <Button
               type="button"
               size="lg"
-              disabled={!signActionState.enabled || isSubmitting}
+              disabled={!signActionState.enabled || isSubmitting || recipientEval.blocked}
               aria-describedby={
                 !signActionState.enabled ? signGateReasonId : undefined
               }
@@ -1010,15 +1286,24 @@ export default function NewPaymentPage({
                   {paymentResult.feeXlm} XLM
                 </dd>
               </div>
-              <div className="flex items-center justify-between py-2.5 last:pb-0">
+              <div className="flex items-center justify-between py-2.5">
                 <dt className="text-zinc-500 dark:text-zinc-400">
                   Transaction Reference
                 </dt>
                 <dd
                   data-testid="payment-result-tx-hash"
-                  className="font-mono text-zinc-900 dark:text-white"
+                  className="font-mono text-zinc-900 dark:text-white break-all"
                 >
                   {paymentResult.txHash}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5 last:pb-0">
+                <dt className="text-zinc-500 dark:text-zinc-400">Ledger</dt>
+                <dd
+                  data-testid="payment-result-ledger"
+                  className="font-mono text-zinc-900 dark:text-white"
+                >
+                  {paymentResult.ledger ?? "—"}
                 </dd>
               </div>
             </dl>

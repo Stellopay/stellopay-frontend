@@ -49,15 +49,63 @@ found).
 | 15 | `tests/settings-notifications.spec.ts` | GATE (PR) | Notification/2FA toggles UI; no backend. |
 | 16 | `tests/settings-wallets.spec.ts` | GATE (PR) | Wallet management UI; client-side validation. |
 | 17 | `tests/wallet.spec.ts` | GATE (PR) | Wallet UI; no external backend. |
-| 18 | `tests/auth-forms.spec.ts` | GATE (PR) | Login/signup *form* behavior (password toggle, validation) — exercises UI only. |
-| 19 | `tests/auth-signup-keyboard.spec.ts` | GATE (PR) | Keyboard navigation of the signup form; UX only. |
-| 20 | `tests/auth-login.spec.ts` | **NIGHTLY** | Submits a real login — depends on the auth backend/API; flaky without a seeded identity provider in CI. |
-| 21 | `tests/auth-signup.spec.ts` | **NIGHTLY** | Submits a real signup — depends on the auth backend/API. |
-| 22 | `tests/verify-email.spec.ts` | **NIGHTLY** | Email-verification flow — depends on the auth backend/email infra. |
-| 23 | `e2e/demo-data.spec.ts` | **NIGHTLY** | Relies on seeded demo data; needs a seeded backend in CI. |
-| 24 | `tests/dark-mode-screenshots.spec.ts` | **NIGHTLY** | Visual-regression (pixel diff) — sensitive to environment rendering; better watched than gating. |
+| 18 | `tests/auth-forms.spec.ts` | GATE (PR) | Login/signup *form* behavior (password toggle, validation) — exercises UI only; uses the shared API fixture. |
+| 19 | `tests/auth-signup-keyboard.spec.ts` | GATE (PR) | Keyboard navigation of the signup form; UX only; uses the shared API fixture. |
+| 20 | `tests/auth-login.spec.ts` | GATE (PR) | Login validation and UI feedback now run against deterministic `page.route()` auth fixtures (no live backend). |
+| 21 | `tests/auth-signup.spec.ts` | GATE (PR) | Sign-up UI/validation flow (local modal + 3s anti-bot guard wait) — no backend required. |
+| 22 | `tests/verify-email.spec.ts` | GATE (PR) | Code-entry UI uses the in-page simulation; the resend request is fulfilled by the shared API fixture. |
+| 23 | `e2e/demo-data.spec.ts` | GATE (PR) | Exercises the committed demo/placeholder data in `lib/demo-data.ts` — no seeded backend required. |
+| 24 | `tests/dark-mode-screenshots.spec.ts` | **@visual (excluded default)** | Visual-regression (pixel diff) — baseline PNGs for the dark-mode audit are not committed yet, so it is tagged `@visual` and excluded from the default matrix until they are generated. |
+| 25 | `e2e/backend-live.spec.ts` | **@backend (excluded default)** | Optional live-backend auth smoke test; run explicitly with `E2E_BACKEND=1` and `NEXT_PUBLIC_API_BASE_URL` pointing at a real backend. |
 
 No spec was found to be obsolete; none are deleted or weakened.
+
+## Running the E2E matrix without a live backend (#1399)
+
+- **Shared API fixtures:** `e2e/fixtures/test.ts` extends Playwright's `test`
+  with an auto-installed `apiMocks` fixture. `e2e/fixtures/api-mocks.ts` uses
+  `page.route()` to intercept `/api/auth/*`, `/api/support`,
+  `/api/user/profile`, `/api/user/preferences/notifications` and
+  `/api/notifications`, replies to CORS preflight requests, and returns
+  deterministic payloads typed against `lib/api/*` and `types/*`. Auth
+  responses include a short delay so loading/sending UI states are observable.
+  Stellar Horizon calls are replaced with a deterministic 404 (unfunded state)
+  so no external network access is required.
+- **Tagged exclusions:** Default projects (`chromium`, `firefox`, `webkit`)
+  set `grepInvert: /@backend|@visual/`. The `@backend` project is only added
+  when `E2E_BACKEND=1`, so `npm run test:e2e` (and plain `npx playwright test`)
+  never picks up live-backend specs by accident. The optional live smoke spec
+  lives in `e2e/backend-live.spec.ts`; run it with:
+
+  ```bash
+  E2E_BACKEND=1 NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:3000/api \
+    npx playwright test --project=backend
+  ```
+
+- **Parallel workers:** `playwright.config.ts` uses `workers: 4` when `CI` is
+  set (local runs stay serial at 1 worker). Each test already receives a fresh
+  browser context, so file-level parallelism is safe against the single dev
+  server.
+- **Drifted selectors fixed:** cookie-consent now targets the current
+  `Accept cookies` / `Decline cookies` controls and `declined` storage value;
+  account-summary connects the demo wallet and asserts the Stellar address
+  format/copy affordance; analytics-view asserts the current heading, date
+  preset and recharts container; demo-data asserts the current wallet rows;
+  auth specs scope duplicate error-summary text, wait past the 3-second sign-up
+  anti-bot guard, and assert the current password-toggle `aria-pressed` state.
+  Form-field ARIA wiring (`aria-labelledby` label ids, `aria-describedby` error
+  ids) was repaired so the auth a11y scans target valid references. Legacy
+  settings specs were updated to the current settings tabs (notification
+  toggles, password form, wallet nickname edit/remove, destructive `LOGOUT`
+  confirmation).
+- **Visual baselines:** `tests/dark-mode-screenshots.spec.ts` is tagged
+  `@visual` because its dark-mode baseline PNGs are not in the repository.
+  Regenerate them with
+  `npx playwright test tests/dark-mode-screenshots.spec.ts --update-snapshots`
+  before re-enabling them in the default run.
+- **Not measured here:** Per the contributing instructions for this change,
+  the Playwright suite was not executed in this environment; the fixture and
+  selector updates are derived from static inspection of the current UI.
 
 ## Blocking vs scheduled
 
@@ -65,11 +113,10 @@ No spec was found to be obsolete; none are deleted or weakened.
   plus the self-contained UI specs above. These are fast, deterministic, and do
   not require an external backend, so a red run is almost always a real
   regression — safe to block merges on.
-- **Nightly:** the auth flows, demo-data, and visual-regression specs. They need
-  a running/seeded backend (not yet present in CI) or are pixel-sensitive, so
-  blocking every PR on them would cause avoidable friction. They are watched
-  nightly so regressions are still caught within 24h. Once backend/seed infra
-  exists in CI, the auth/demo specs can be promoted to the PR gate.
+- **Nightly:** visual-regression (`@visual`) and optional live-backend
+  (`@backend`) specs are excluded from the default run; see the #1399 section
+  above for the fixture-backed approach that lets the auth and demo-data specs
+  run deterministically without a backend.
 
 ## Flake policy
 

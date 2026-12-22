@@ -54,6 +54,7 @@ vi.mock("@/public/svg/svg", () => ({
   DashBoardIcon: () => <svg aria-hidden="true" />,
   TransactionIcon: () => <svg aria-hidden="true" />,
   HelpCircleIcon: () => <svg aria-hidden="true" />,
+  ReportIcon: () => <svg aria-hidden="true" />,
   SettinIcon: () => <svg aria-hidden="true" />,
 }));
 
@@ -97,6 +98,24 @@ describe("NavLink aria-current", () => {
     );
   });
 
+  it("lists Payroll once, linking to /payroll", () => {
+    render(<NavLink />);
+
+    const links = screen.getAllByRole("link", { name: "Payroll" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/payroll");
+  });
+
+  it("marks Payroll active on /payroll/[id]", () => {
+    mockPathname.value = "/payroll/7";
+    render(<NavLink />);
+
+    expect(screen.getByRole("link", { name: "Payroll" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
   it("lists Notifications once, linking to /notifications", () => {
     render(<NavLink />);
 
@@ -123,6 +142,32 @@ describe("NavLink aria-current", () => {
     render(<NavLink />);
 
     expect(screen.getByRole("link", { name: "Notifications" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("renders every sidebar entry", () => {
+    render(<NavLink />);
+
+    const sidebarLinks: [string | RegExp, string][] = [
+      ["Dashboard", "/dashboard"],
+      ["Account Summary", "/account-summary"],
+      [/^Transactions/, "/transactions"],
+      ["Recipients", "/recipients"],
+      ["Notifications", "/notifications"],
+      ["Approvals", "/approvals"],
+      ["Requests", "/requests"],
+      ["Reports", "/reports"],
+      ["Help/Support", "/help/support"],
+      ["Settings", "/settings/preferences"],
+    ];
+
+    for (const [name, href] of sidebarLinks) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
+  });
+
   it("adds an active, accessible link for payment approvals", () => {
     mockPathname.value = "/approvals";
     render(<NavLink />);

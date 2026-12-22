@@ -1,50 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { FileText, Plus } from "lucide-react";
-import { toast } from "sonner";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWallet } from "@/context/wallet-context";
-import { loadContracts, transitionContract } from "@/lib/contracts-store";
-import { getContractActions } from "@/lib/contracts-state";
 import { createAccountScope } from "@/lib/realtime-registry";
-import type { Contract, ContractAction, ContractStatus } from "@/types/contract";
-import { formatMinorUnits } from "@/utils/moneyUtils";
 import { cn } from "@/utils/commonUtils";
 import { ContractActionDialog } from "./components/contract-action-dialog";
+import { DisputeBanner } from "@/app/disputes/components/dispute-banner";
+import { RaiseDisputeDialog } from "@/app/disputes/components/raise-dispute-dialog";
+import type { SorobanNetworkId } from "@/lib/soroban/client";
+import { DraftsContractsTab } from "./components/drafts-contracts-tab";
+import { OnChainAgreementsTab } from "./components/onchain-agreements-tab";
 
-const STATUS_FILTERS: Array<"all" | ContractStatus> = [
-  "all",
-  "draft",
-  "active",
-  "completed",
-  "cancelled",
+type ContractsTab = "onchain" | "drafts";
+
+const TABS: Array<{ id: ContractsTab; label: string }> = [
+  { id: "onchain", label: "On-chain agreements" },
+  { id: "drafts", label: "Drafts" },
 ];
-
-const STATUS_STYLES: Record<ContractStatus, string> = {
-  draft: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200",
-  active: "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-200",
-  completed:
-    "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-200",
-  cancelled: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200",
-};
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
-}
 
 export default function ContractsPage() {
   const { address, network } = useWallet();
   const account = createAccountScope(network.id, address);
   const [contracts, setContracts] = useState<Contract[]>([]);
+  const [disputedIds, setDisputedIds] = useState<Record<string, number>>({});
   const [statusFilter, setStatusFilter] = useState<"all" | ContractStatus>(
     "all",
   );
@@ -88,6 +69,7 @@ export default function ContractsPage() {
       );
     }
   };
+  const [tab, setTab] = useState<ContractsTab>("onchain");
 
   return (
     <main className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
@@ -97,7 +79,7 @@ export default function ContractsPage() {
             Contracts
           </h1>
           <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            Create escrow contracts, track milestones and manage their status.
+            Track your on-chain agreements and manage local escrow drafts.
           </p>
         </div>
         <Button asChild>
@@ -109,25 +91,28 @@ export default function ContractsPage() {
       </div>
 
       <div
-        role="group"
-        aria-label="Filter contracts by status"
-        className="mb-6 flex flex-wrap gap-2"
+        role="tablist"
+        aria-label="Contracts views"
+        className="mb-6 flex gap-1 border-b border-zinc-200 dark:border-zinc-800"
       >
-        {STATUS_FILTERS.map((status) => (
+        {TABS.map((item) => (
           <button
-            key={status}
+            key={item.id}
             type="button"
-            aria-pressed={statusFilter === status}
-            onClick={() => setStatusFilter(status)}
+            role="tab"
+            id={`contracts-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`contracts-panel-${item.id}`}
+            onClick={() => setTab(item.id)}
             className={cn(
-              "rounded-full border px-3 py-1.5 text-sm font-medium capitalize transition-colors",
+              "-mb-px border-b-2 px-4 py-2 text-sm font-medium transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
-              statusFilter === status
-                ? "border-blue-600 bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200"
-                : "border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800",
+              tab === item.id
+                ? "border-blue-600 text-blue-700 dark:text-blue-300"
+                : "border-transparent text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
             )}
           >
-            {status} ({counts[status]})
+            {item.label}
           </button>
         ))}
       </div>
@@ -189,6 +174,16 @@ export default function ContractsPage() {
                     <div className="max-w-[12rem] truncate text-xs text-zinc-500">
                       {contract.id}
                     </div>
+                    {disputedIds[contract.id] !== undefined && (
+                      <DisputeBanner
+                        agreementId={contract.id}
+                        disputeStatus="Raised"
+                        disputeRaisedAt={disputedIds[contract.id]}
+                        compact
+                        showDisputesLink
+                        className="mt-2"
+                      />
+                    )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="font-medium">
@@ -228,6 +223,33 @@ export default function ContractsPage() {
                           onConfirm={() => handleAction(contract, action)}
                         />
                       ))}
+                      {contract.status === "active" &&
+                        disputedIds[contract.id] === undefined && (
+                          <RaiseDisputeDialog
+                            agreement={{
+                              id: contract.id,
+                              title: contract.title,
+                              employer:
+                                contract.parties.find((p) => p.role === "client")
+                                  ?.address ?? "",
+                              contributor:
+                                contract.parties.find(
+                                  (p) => p.role === "contractor",
+                                )?.address ?? "",
+                              status: "Active",
+                              dispute_status: "None",
+                            }}
+                            callerAddress={address}
+                            networkId={network.id as SorobanNetworkId}
+                            onDisputeRaised={(id) => {
+                              setDisputedIds((prev) => ({
+                                ...prev,
+                                [id]: Math.floor(Date.now() / 1000),
+                              }));
+                              toast.success("Dispute raised on-chain.");
+                            }}
+                          />
+                        )}
                       {getContractActions(contract.status).length === 0 && (
                         <span className="text-xs text-zinc-500">Final state</span>
                       )}
@@ -242,12 +264,20 @@ export default function ContractsPage() {
       <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">
         Contracts are stored in this browser for the connected account.
       </p>
+      <div
+        role="tabpanel"
+        id={`contracts-panel-${tab}`}
+        aria-labelledby={`contracts-tab-${tab}`}
+      >
+        {tab === "onchain" ? (
+          <OnChainAgreementsTab
+            address={address ?? null}
+            networkId={network.id}
+          />
+        ) : (
+          <DraftsContractsTab account={account} />
+        )}
+      </div>
     </main>
   );
 }
-
-const CONTRACT_ACTION_PAST: Record<ContractAction, string> = {
-  activate: "active",
-  complete: "completed",
-  cancel: "cancelled",
-};

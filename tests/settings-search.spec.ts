@@ -335,18 +335,19 @@ test.describe("Settings search cross-tab navigation", () => {
     const count = await results.count();
     expect(count).toBeGreaterThanOrEqual(2); // Should have at least 2 matches
 
-    // Click the second result (e.g., "Lock approved address book" instead of first)
+    // Click the second result. With the current registry this is the
+    // "Approval threshold" control in the Approvals section.
     const secondResult = results.nth(1);
-    const secondResultText = await secondResult.locator("p").first().textContent();
+    await expect(secondResult).toContainText(/approval threshold/i);
 
     await secondResult.click();
 
-    // Should navigate to the correct tab
-    const walletsTab = page.getByRole("tab", { name: /wallets/i });
-    await expect(walletsTab).toHaveAttribute("data-state", "active");
-
-    // The selected control should be visible
-    await expect(page.getByText(secondResultText || "")).toBeVisible();
+    // Should navigate to the Approvals tab and render its section.
+    const approvalsTab = page.getByRole("tab", { name: /approvals/i });
+    await expect(approvalsTab).toHaveAttribute("data-state", "active");
+    await expect(
+      page.getByRole("heading", { name: /Payment approval thresholds/i }),
+    ).toBeVisible();
   });
 });
 

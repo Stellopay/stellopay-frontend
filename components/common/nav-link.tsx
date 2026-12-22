@@ -8,10 +8,10 @@ import {
   SettinIcon,
   TransactionIcon,
 } from "@/public/svg/svg";
-import { Users } from "lucide-react";
+import { Users, Wallet } from "lucide-react";
 import { Bell } from "lucide-react";
 import { motion } from "framer-motion";
-import { ClipboardCheck } from "lucide-react";
+import { ClipboardCheck, Scale } from "lucide-react";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import useSidebar from "@/context/sidebar-context";
 import {
@@ -52,6 +52,16 @@ export const NAV_LINKS: NavItem[] = [
     link: "Transactions",
     icon: (color: string) => <TransactionIcon color={color} />,
     route: "/transactions",
+  },
+  {
+    link: "Disputes",
+    icon: (color: string) => <Scale color={color} size={20} />,
+    route: "/disputes",
+    link: "Payroll",
+    icon: (color: string) => (
+      <Wallet className="h-5 w-5" style={{ color }} aria-hidden="true" />
+    ),
+    route: "/payroll",
   },
   {
     link: "Help/Support",
@@ -244,6 +254,13 @@ export const NavLink = () => {
       route: "/transactions",
     },
     {
+      link: "Payroll",
+      icon: (color: string) => (
+        <Wallet className="h-5 w-5" style={{ color }} aria-hidden="true" />
+      ),
+      route: "/payroll",
+    },
+    {
       link: "Recipients",
       icon: (color: string) => <Users className="h-5 w-5" style={{ color }} />,
       route: "/recipients",
@@ -310,7 +327,7 @@ export const NavLink = () => {
   return (
     <nav className="w-full">
       <ul className="space-y-1 flex items-center flex-col w-full px-2">
-        {NAV_LINKS.map((link) => {
+        {links.map((link) => {
           const isActive = isLinkActive(link.route, pathname);
 
           let iconColor = "";

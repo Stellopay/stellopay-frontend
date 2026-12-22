@@ -548,6 +548,18 @@ export function useWallet(): WalletContextValue {
   return ctx;
 }
 
+/**
+ * Non-throwing wallet context accessor for providers/components that must
+ * remain renderable outside a WalletProvider (standalone settings tests,
+ * Server/Storybook-style previews). Returns `null` when no provider exists.
+ */
+// Optional wallet context read for components that are also rendered standalone
+// (e.g. settings panels in unit tests) and should degrade gracefully when no
+// WalletProvider is mounted.
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
+}
+
 // Truncate a Stellar address for display: GABC...F123. Kept here so every
 // consumer formats it the same way without sprinkling slicing logic across
 // the tree.

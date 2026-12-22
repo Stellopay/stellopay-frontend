@@ -10,10 +10,25 @@ import React, {
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { Send, AlertTriangle } from "lucide-react";
 import { QrCode, Send } from "lucide-react";
 import { cn } from "@/utils/commonUtils";
 import { isValidStellarAddress } from "@/utils/stellarAddress";
 import { useDirtyGuard } from "@/hooks/useDirtyGuard";
+import { useWallet } from "@/context/wallet-context";
+import type { Network } from "@/types/wallet";
+import {
+  checkRecipientAccount,
+  evaluateRecipientPayment,
+  type RecipientAccountStatus,
+} from "@/lib/stellar/recipient-check";
+
+const FALLBACK_NETWORK: Network = {
+  id: "testnet",
+  name: "Testnet",
+  passphrase: "Test SDF Network ; September 2015",
+  isTestnet: true,
+};
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -58,6 +73,10 @@ const quickTransferSchema = z.object({
         message: "Amount can have up to 7 decimal places",
       },
     ),
+  memo: z
+    .string()
+    .max(28, "Memo can be at most 28 characters")
+    .optional(),
 });
 
 type QuickTransferValues = z.infer<typeof quickTransferSchema>;
@@ -83,8 +102,20 @@ function QuickTransfer({
   const [filteredRecipients, setFilteredRecipients] = useState<typeof recentRecipients>([]);
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [formError, setFormError] = useState<string | null>(null);
+  const [recipientStatus, setRecipientStatus] =
+    useState<RecipientAccountStatus | null>(null);
   const listboxRef = useRef<HTMLUListElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  let activeNetwork: Network = FALLBACK_NETWORK;
+  try {
+    const wallet = useWallet();
+    if (wallet?.network) {
+      activeNetwork = wallet.network;
+    }
+  } catch {
+    activeNetwork = FALLBACK_NETWORK;
+  }
 
   const form = useForm<QuickTransferValues>({
     resolver: zodResolver(quickTransferSchema),
@@ -92,25 +123,62 @@ function QuickTransfer({
     defaultValues: {
       recipient: "",
       amount: "",
+      memo: "",
     },
   });
 
   const watchRecipient = form.watch("recipient");
   const watchAmount = form.watch("amount");
-  const isFormDirty = watchRecipient.trim().length > 0 || watchAmount.trim().length > 0;
+  const watchMemo = form.watch("memo") ?? "";
+  const isFormDirty =
+    watchRecipient.trim().length > 0 ||
+    watchAmount.trim().length > 0 ||
+    watchMemo.trim().length > 0;
   useDirtyGuard(isFormDirty);
   const recipientError = form.formState.errors.recipient?.message;
   const amountError = form.formState.errors.amount?.message;
+
+  useEffect(() => {
+    const trimmed = watchRecipient.trim();
+    if (!trimmed || !isValidStellarAddress(trimmed)) {
+      setRecipientStatus(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    void checkRecipientAccount(trimmed, activeNetwork, {
+      signal: controller.signal,
+    })
+      .then((status) => {
+        if (active) setRecipientStatus(status);
+      })
+      .catch(() => {
+        if (active) setRecipientStatus(null);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [watchRecipient, activeNetwork]);
+
+  const recipientEval = useMemo(
+    () => evaluateRecipientPayment(recipientStatus, token, watchMemo),
+    [recipientStatus, token, watchMemo],
+  );
 
   const isFormValid = useMemo(() => {
     if (!watchRecipient || !watchAmount) return false;
     if (recipientError || amountError) return false;
     if (!isValidStellarAddress(watchRecipient)) return false;
+    if (recipientEval.blocked) return false;
     const numericAmount = Number(watchAmount);
     if (isNaN(numericAmount) || numericAmount <= 0) return false;
     if (numericAmount > maxAmount) return false;
     return true;
-  }, [watchRecipient, watchAmount, recipientError, amountError, maxAmount]);
+  }, [watchRecipient, watchAmount, recipientError, amountError, maxAmount, recipientEval.blocked]);
 
   useEffect(() => {
     setRecipientInput(watchRecipient);
@@ -226,7 +294,11 @@ function QuickTransfer({
     setFormError(null);
     try {
       const values = form.getValues();
-      await onSend?.(values);
+      await onSend?.({
+        recipient: values.recipient,
+        amount: values.amount,
+        ...(values.memo?.trim() ? { memo: values.memo.trim() } : {}),
+      });
       form.reset();
       setRecipientInput("");
       setIsDialogOpen(false);
@@ -395,6 +467,56 @@ function QuickTransfer({
               </FormItem>
             )}
           />
+
+          <FormField
+            control={form.control}
+            name="memo"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel htmlFor="quick-transfer-memo">
+                  {recipientStatus?.memoRequired ? "Memo (Required)" : "Memo (Optional)"}
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    {...field}
+                    value={field.value ?? ""}
+                    id="quick-transfer-memo"
+                    type="text"
+                    placeholder="Reference note or destination tag"
+                    error={recipientEval.blocked}
+                    onChange={(e) => field.onChange(e.target.value)}
+                  />
+                </FormControl>
+                <FormMessage id="qt-memo-error" />
+              </FormItem>
+            )}
+          />
+
+          {recipientEval.blocked && recipientEval.blockReason && (
+            <div
+              role="alert"
+              data-testid="qt-memo-required-block"
+              className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-800 dark:border-red-500/40 dark:bg-red-950/30 dark:text-red-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{recipientEval.blockReason}</span>
+            </div>
+          )}
+
+          {recipientEval.warnings.length > 0 && (
+            <div
+              role="status"
+              data-testid="qt-onchain-warnings"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <ul className="space-y-1">
+                {recipientEval.warnings.map((warning, idx) => (
+                  <li key={idx}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {formError && (
             <p

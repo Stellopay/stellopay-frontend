@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner"; // VERIFY: swap if grep showed a different toast lib
 import FaqCard from "@/components/common/faq-card";
 import SupportTabs from "@/components/common/support-tabs";
@@ -65,8 +65,9 @@ const COACH_MARK_STEPS: CoachMarkStep[] = [
 
 const SupportPage = () => {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState("Client FAQ");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(searchParams.get("q") ?? "");
   const [showCoachMarks, setShowCoachMarks] = useState(false);
   const [currentCoachStep, setCurrentCoachStep] = useState(0);
 
@@ -279,4 +280,10 @@ const SupportPage = () => {
   );
 };
 
-export default SupportPage;
+export default function SupportPageWithSearchParams() {
+  return (
+    <Suspense fallback={null}>
+      <SupportPage />
+    </Suspense>
+  );
+}
