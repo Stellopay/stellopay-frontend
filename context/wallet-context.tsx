@@ -536,6 +536,11 @@ export function useDirtyForm(isDirty: boolean): void {
   useDirtyGuardHook(isDirty);
 }
 
+/** Like `useWallet`, but returns `null` outside a provider (optional consumers). */
+export function useOptionalWallet(): WalletContextValue | null {
+  return useContext(WalletContext) ?? null;
+}
+
 // Read the wallet context. Throws a clear error when called outside of a
 // WalletProvider, which is the contract the issue calls out explicitly.
 export function useWallet(): WalletContextValue {

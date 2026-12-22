@@ -31,6 +31,8 @@ export {
   HORIZON_ASSET_TYPES,
   parseAccountSummary,
   parseHorizonAccount,
+  parseHorizonPaymentsPage,
+  parseHorizonTransaction,
   parseCursorPaginatedTransactions,
   parseNotification,
   parseNotifications,
@@ -41,7 +43,11 @@ export {
 } from "./response-validation";
 export type {
   HorizonAssetType,
+  HorizonPaymentType,
   RawHorizonAccount,
+  RawHorizonPayment,
+  RawHorizonPaymentsPage,
+  RawHorizonTransaction,
   ValidatedStreamPayload,
 } from "./response-validation";
 export {

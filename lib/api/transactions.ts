@@ -20,6 +20,17 @@ import {
   isHorizonNetworkId,
   type HorizonAccount,
 } from "@/lib/stellar/horizon";
+import {
+  fetchHorizonPaymentsPage,
+  fetchHorizonTransaction,
+  formatPaidThisMonth,
+  getMonthlyOutgoingSummary,
+  HORIZON_HISTORY_MAX_PAGES,
+  HorizonNotFoundError,
+  mapHorizonPaymentToTransaction,
+  mapHorizonTransactionToTransaction,
+  type MonthlyOutgoingSummary,
+} from "@/lib/stellar/history";
 import { allTransactions } from "@/lib/transactions";
 import {
   filterTransactions,
@@ -33,7 +44,8 @@ import {
 
 export interface PaginatedTransactions {
   data: Transaction[];
-  total: number;
+  /** `null` when the backend (Horizon) cannot report an exact total. */
+  total: number | null;
   page: number;
   pageSize: number;
   totalPages: number;
@@ -43,6 +55,10 @@ export interface GetTransactionsParams {
   filters?: Partial<TransactionFilters>;
   page?: number;
   pageSize?: number;
+  /** Connected wallet address. Omit to fall back to the bundled mock list. */
+  address?: string | null;
+  /** Wallet network used to pick the Horizon endpoint. */
+  network?: Network;
 }
 
 export class TransactionNotFoundError extends Error {
@@ -80,7 +96,8 @@ const normalizeTransactionId = (id: string): string => {
  */
 export interface CursorPaginatedTransactions {
   data: Transaction[];
-  total: number;
+  /** `null` when the backend (Horizon) cannot report an exact total. */
+  total: number | null;
   nextCursor: string | null;
   hasMore: boolean;
 }
@@ -90,6 +107,10 @@ export interface GetTransactionsCursorParams {
   /** Opaque cursor from a previous page. Omitting it starts from the first record. */
   cursor?: string | null;
   pageSize?: number;
+  /** Connected wallet address. Omit to fall back to the bundled mock list. */
+  address?: string | null;
+  /** Wallet network used to pick the Horizon endpoint. */
+  network?: Network;
 }
 
 export const MIN_TRANSACTION_PAGE_SIZE = 1;
@@ -99,6 +120,37 @@ export const DEFAULT_TRANSACTION_PAGE_SIZE = 6;
 // Wide date range that includes all mock data when no range is specified
 const MOCK_FROM_DATE = "2000-01-01";
 const MOCK_TO_DATE = "2099-12-31";
+const DEFAULT_NETWORK: Network = { id: "stellar", name: "Stellar" };
+
+/** Explicit demo opt-out; live Horizon history is used whenever a wallet is connected. */
+function isTransactionsMockEnabled(): boolean {
+  return (
+    process.env.NEXT_PUBLIC_TRANSACTIONS_MOCK?.trim().toLowerCase() === "true"
+  );
+}
+
+interface HorizonWalletContext {
+  address: string;
+  network: Network;
+}
+
+function resolveHorizonWallet(
+  address: string | null | undefined,
+  network: Network | undefined,
+): HorizonWalletContext | null {
+  if (isTransactionsMockEnabled()) return null;
+  const trimmed = typeof address === "string" ? address.trim() : "";
+  if (!trimmed) return null;
+  // shortcut: callers that only pass an address get mainnet; pass network for testnet.
+  return { address: trimmed, network: network ?? DEFAULT_NETWORK };
+}
+
+function horizonDateBoundary(value: string): number {
+  // Horizon timestamps are UTC; a date-only filter starts at 00:00:00Z.
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const parsed = Date.parse(dateOnly ? `${value}T00:00:00.000Z` : value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
@@ -277,6 +329,7 @@ const normalizeSortConfigs = (
 /** Applies filters, validates date filters, and sorts into a stable total order. */
 const stableSortFilter = (
   filters: Partial<TransactionFilters>,
+  source: Transaction[] = allTransactions,
 ): { transaction: Transaction; values: CursorSortValue[] }[] => {
   const {
     searchQuery = "",
@@ -293,7 +346,7 @@ const stableSortFilter = (
   const safeToDate = normalizeDateFilter(toDate, MOCK_TO_DATE, "toDate");
 
   const filtered = filterTransactions(
-    allTransactions,
+    source,
     searchQuery,
     selectedFilter,
     safeFromDate,
@@ -366,6 +419,125 @@ export async function getTransactionsCursor(
     MIN_TRANSACTION_PAGE_SIZE,
     MAX_TRANSACTION_PAGE_SIZE,
   );
+
+  const horizonWallet = resolveHorizonWallet(params.address, params.network);
+  if (horizonWallet) {
+    const {
+      searchQuery = "",
+      filterQuery = "",
+      selectedFilter = "All Transactions",
+      fromDate = MOCK_FROM_DATE,
+      toDate = MOCK_TO_DATE,
+      minAmount,
+      maxAmount,
+      counterparty,
+    } = filters;
+    const safeFromDate = normalizeDateFilter(fromDate, MOCK_FROM_DATE, "fromDate");
+    const safeToDate = normalizeDateFilter(toDate, MOCK_TO_DATE, "toDate");
+    const fromBoundary = horizonDateBoundary(safeFromDate);
+
+    // Horizon paging tokens are numeric; an invalid cursor starts at page 1.
+    const trimmedCursor = typeof cursor === "string" ? cursor.trim() : "";
+    let horizonCursor = /^\d+$/.test(trimmedCursor) ? trimmedCursor : null;
+    let lastConsumedCursor: string | null = null;
+    const collected: Transaction[] = [];
+
+    for (let pageIndex = 0; pageIndex < HORIZON_HISTORY_MAX_PAGES; pageIndex += 1) {
+      let page;
+      try {
+        page = await fetchHorizonPaymentsPage({
+          address: horizonWallet.address,
+          network: horizonWallet.network,
+          cursor: horizonCursor,
+          limit: safePageSize,
+          signal,
+        });
+      } catch (error) {
+        if (error instanceof HorizonNotFoundError) {
+          return parseCursorPaginatedTransactions({
+            data: [],
+            total: null,
+            nextCursor: null,
+            hasMore: false,
+          });
+        }
+        throw error;
+      }
+
+      if (page.records.length === 0) break;
+      let reachedOlderThanFrom = false;
+
+      for (let i = 0; i < page.records.length; i += 1) {
+        const record = page.records[i];
+        const createdAt = Date.parse(record.created_at);
+        if (!Number.isNaN(createdAt) && createdAt < fromBoundary) {
+          reachedOlderThanFrom = true;
+          break;
+        }
+
+        const transaction = mapHorizonPaymentToTransaction(
+          record,
+          horizonWallet.address,
+        );
+        // Horizon cannot filter by type/amount/text server-side, so filters
+        // apply to the fetched descending window.
+        const matches =
+          filterTransactions(
+            [transaction],
+            searchQuery,
+            selectedFilter,
+            safeFromDate,
+            safeToDate,
+            filterQuery,
+            minAmount,
+            maxAmount,
+            counterparty,
+          ).length > 0;
+
+        if (matches) {
+          collected.push(transaction);
+          if (collected.length === safePageSize) {
+            const moreAfter =
+              i < page.records.length - 1 || page.hasMore;
+            return parseCursorPaginatedTransactions({
+              data: collected,
+              total: null,
+              nextCursor: moreAfter ? record.paging_token : null,
+              hasMore: moreAfter,
+            });
+          }
+        }
+        lastConsumedCursor = record.paging_token;
+      }
+
+      if (reachedOlderThanFrom) {
+        return parseCursorPaginatedTransactions({
+          data: collected,
+          total: null,
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      if (!page.hasMore || !page.nextCursor) {
+        return parseCursorPaginatedTransactions({
+          data: collected,
+          total: null,
+          nextCursor: null,
+          hasMore: false,
+        });
+      }
+      horizonCursor = page.nextCursor;
+      lastConsumedCursor = page.nextCursor;
+    }
+
+    // Page cap reached: `nextCursor` is the "load older" affordance.
+    return parseCursorPaginatedTransactions({
+      data: collected,
+      total: null,
+      nextCursor: lastConsumedCursor,
+      hasMore: lastConsumedCursor !== null,
+    });
+  }
 
   if (process.env.NODE_ENV === "development") {
     await abortableDelay(signal);
@@ -506,6 +678,81 @@ export async function getTransactions(
     Number.MAX_SAFE_INTEGER,
   );
 
+  const horizonWallet = resolveHorizonWallet(params.address, params.network);
+  if (horizonWallet) {
+    const {
+      fromDate = MOCK_FROM_DATE,
+      toDate = MOCK_TO_DATE,
+    } = filters;
+    // Validate date filters before touching the network.
+    const safeFromDate = normalizeDateFilter(fromDate, MOCK_FROM_DATE, "fromDate");
+    normalizeDateFilter(toDate, MOCK_TO_DATE, "toDate");
+    const fromBoundary = horizonDateBoundary(safeFromDate);
+
+    // Horizon has no offset pagination or server-side filters: walk a bounded
+    // descending window and filter/sort/paginate it client-side.
+    const targetCount = Math.min(
+      Math.max(requestedSafePage * safePageSize, MAX_TRANSACTION_PAGE_SIZE),
+      1000,
+    );
+    const windowTransactions: Transaction[] = [];
+    let horizonCursor: string | null = null;
+    let reachedOlderThanFrom = false;
+
+    for (let pageIndex = 0; pageIndex < HORIZON_HISTORY_MAX_PAGES; pageIndex += 1) {
+      if (windowTransactions.length >= targetCount) break;
+      let page;
+      try {
+        page = await fetchHorizonPaymentsPage({
+          address: horizonWallet.address,
+          network: horizonWallet.network,
+          cursor: horizonCursor,
+          limit: Math.min(
+            MAX_TRANSACTION_PAGE_SIZE,
+            targetCount - windowTransactions.length,
+          ),
+          signal,
+        });
+      } catch (error) {
+        if (error instanceof HorizonNotFoundError) break;
+        throw error;
+      }
+
+      for (const record of page.records) {
+        const createdAt = Date.parse(record.created_at);
+        if (!Number.isNaN(createdAt) && createdAt < fromBoundary) {
+          reachedOlderThanFrom = true;
+          break;
+        }
+        windowTransactions.push(
+          mapHorizonPaymentToTransaction(record, horizonWallet.address),
+        );
+        if (windowTransactions.length >= targetCount) break;
+      }
+
+      if (reachedOlderThanFrom) break;
+      if (!page.hasMore || !page.nextCursor) break;
+      horizonCursor = page.nextCursor;
+    }
+
+    const stableOrder = stableSortFilter(filters, windowTransactions);
+    const total = stableOrder.length;
+    const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+    const safePage = Math.min(requestedSafePage, totalPages);
+    const start = (safePage - 1) * safePageSize;
+    const data = stableOrder
+      .slice(start, start + safePageSize)
+      .map(({ transaction }) => transaction);
+
+    return parsePaginatedTransactions({
+      data,
+      total: null,
+      page: safePage,
+      pageSize: safePageSize,
+      totalPages,
+    });
+  }
+
   // ── Real backend swap point ──────────────────────────────────────────────
   // const base = process.env.NEXT_PUBLIC_API_BASE_URL;
   // const res = await fetch(`${base}/transactions?page=${requestedSafePage}&pageSize=${safePageSize}&...`);
@@ -577,8 +824,32 @@ export interface AccountBalance {
 export async function getTransactionById(
   id: string,
   signal?: AbortSignal,
+  network?: Network,
 ): Promise<Transaction> {
   const normalizedId = normalizeTransactionId(id);
+  const isHorizonHash = /^[0-9a-fA-F]{64}$/.test(normalizedId);
+
+  if (isHorizonHash && !isTransactionsMockEnabled()) {
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    try {
+      const raw = await fetchHorizonTransaction(
+        normalizedId.toLowerCase(),
+        network ?? DEFAULT_NETWORK,
+        signal,
+      );
+      return parseTransaction(mapHorizonTransactionToTransaction(raw));
+    } catch (error) {
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (error instanceof HorizonNotFoundError) {
+        throw new TransactionNotFoundError(normalizedId);
+      }
+      throw error;
+    }
+  }
 
   if (process.env.NODE_ENV === "development") {
     await abortableDelay(signal);
@@ -630,12 +901,13 @@ function isMockSummaryEnabled(): boolean {
 function horizonSummary(
   account: HorizonAccount,
   networkId: string,
+  monthly: MonthlyOutgoingSummary,
 ): AccountSummary {
   return {
     balance: `${formatXlmAmount(account.spendableBalance)} XLM`,
     balanceRaw: Number(account.spendableBalance),
-    paidThisMonth: "$ 0",
-    paidThisMonthCount: 0,
+    paidThisMonth: formatPaidThisMonth(monthly.amount),
+    paidThisMonthCount: monthly.count,
     toBePaid: "$ 0",
     toBePaidCount: 0,
     walletAddress: account.accountId,
@@ -690,7 +962,27 @@ export async function getAccountSummary(
     if (!isMockSummaryEnabled()) {
       try {
         const account = await getAccount(address, network, signal);
-        return parseAccountSummary(horizonSummary(account, network.id));
+        let monthly: MonthlyOutgoingSummary = {
+          amount: 0,
+          count: 0,
+          truncated: false,
+        };
+        try {
+          monthly = await getMonthlyOutgoingSummary({
+            address,
+            network,
+            signal,
+          });
+        } catch (error) {
+          if (signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          // History is supplementary; a history failure must not hide balances.
+          void error;
+        }
+        return parseAccountSummary(
+          horizonSummary(account, network.id, monthly),
+        );
       } catch (error) {
         if (error instanceof HorizonAccountNotFoundError) {
           return parseAccountSummary(unfundedSummary(address, network.id));
