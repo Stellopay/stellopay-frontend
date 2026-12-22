@@ -60,7 +60,10 @@ export {
   DEFAULT_ACCOUNT_BALANCES,
   DEFAULT_RECENT_RECIPIENTS,
   getAccountBalances,
+  isMockPaymentsEnabled,
+  mapHorizonAccountToAssetBalances,
   PaymentApiError,
+  submitPayment,
 } from "./payments";
 export type {
   AccountAssetBalance,

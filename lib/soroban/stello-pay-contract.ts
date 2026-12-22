@@ -1,8 +1,19 @@
 /**
+ * Minimal stello_pay_contract bindings for the dispute resolution flow.
  * Minimal Soroban bindings for the StelloPay payroll contract.
+ *
+ * Contract methods referenced from Stellopay/stellopay-core:
+ * - raise_dispute(caller, agreement_id)
+ * - resolve_dispute(caller, agreement_id, pay_employee, refund_employer)
+ * - get_dispute_status(agreement_id)
+ * - get_arbiter()
+ * Only the methods needed by the payroll agreements console are wrapped:
+ * `create_payroll_agreement`, `add_employee_to_agreement`,
+ * `activate_agreement`, and `get_agreement_employees`.
  *
  * Writes are simulated, assembled with Soroban resource data/auth, signed by
  * the connected wallet (one signed invocation per call), submitted, and
+ * polled until a final ledger result is available.
  * polled until a final ledger result is available. Reads are simulated only.
  */
 import {
@@ -21,31 +32,92 @@ import { isValidStellarAddress } from "@/utils/stellarAddress";
 import { getNetworkPassphrase, getSorobanRpcUrl } from "./network";
 import type { GraceExtensionPolicy } from "./grace-period";
 
+import {
+  createSorobanClient,
+  getStelloPayContractId,
+  parseSorobanContractError,
+  SorobanContractError,
+  type SorobanClient,
+  type SorobanNetworkId,
+} from "./client";
+import {
+  getRemainingEscrowBalance,
+  validateDisputeSplit,
+} from "./dispute-split";
+
+export type AgreementStatus =
+  | "Created"
+  | "Active"
+  | "Paused"
+  | "Completed"
+  | "Cancelled"
+  | "Disputed";
+
+export type DisputeStatus = "None" | "Raised" | "Resolved";
+
+export interface Agreement {
+  id: string;
+  title?: string;
+  employer: string;
+  contributor: string;
+  token: string;
+  tokenDecimals?: number;
+  total_amount: bigint;
+  paid_amount: bigint;
+  status: AgreementStatus;
+  dispute_status: DisputeStatus;
+  /** Unix timestamp in seconds when dispute was raised, or null. */
+  dispute_raised_at: number | null;
+  dispute_resolved_at?: number | null;
+  dispute_raised_by?: string | null;
 export interface SorobanCallContext {
   network: Pick<Network, "id" | "passphrase">;
   sourceAddress: string;
   signTransaction: (transactionXdr: string, networkPassphrase: string) => Promise<string>;
 }
 
+export interface DisputeRaisedEvent {
+  agreement_id: string;
+  caller: string;
+  timestamp: number;
 export interface EmployeeInfo {
   address: string;
   salaryPerPeriod: bigint;
   addedAt: number;
 }
 
+export interface DisputeResolvedEvent {
+  agreement_id: string;
+  arbiter: string;
+  pay_employee: bigint;
+  refund_employer: bigint;
+  timestamp: number;
 export interface CreatePayrollAgreementInput {
   token: string;
   gracePeriodSeconds: number;
 }
 
+export interface RaiseDisputeParams {
+  caller: string;
 export interface AddEmployeeInput {
   agreementId: string;
+  networkId?: SorobanNetworkId;
+  contractId?: string;
+  client?: SorobanClient;
   employee: string;
   salaryPerPeriod: bigint;
 }
 
+export interface ResolveDisputeParams {
+  caller: string;
 export interface ExtendGracePeriodInput {
   agreementId: string;
+  payEmployee: bigint;
+  refundEmployer: bigint;
+  remainingBalance?: bigint;
+  networkId?: SorobanNetworkId;
+  contractId?: string;
+  client?: SorobanClient;
   additionalSeconds: number;
 }
 
@@ -80,6 +152,97 @@ export interface Agreement {
 export class SorobanContractError extends Error {
   readonly code: "config" | "simulation" | "signing" | "submission" | "decode";
 
+export interface GetDisputeStatusParams {
+  agreementId: string;
+  networkId?: SorobanNetworkId;
+  contractId?: string;
+  client?: SorobanClient;
+}
+
+export interface GetArbiterParams {
+  networkId?: SorobanNetworkId;
+  contractId?: string;
+  client?: SorobanClient;
+}
+
+/**
+ * Returns true if `callerAddress` is an employer or contributor on `agreement`
+ * and the agreement is in Active or Paused status with no active dispute.
+ */
+export function canRaiseDispute(
+  agreement: Pick<
+    Agreement,
+    "employer" | "contributor" | "status" | "dispute_status"
+  >,
+  callerAddress: string | null | undefined,
+): boolean {
+  if (!callerAddress) return false;
+  const normalizedCaller = callerAddress.trim();
+  const isParty =
+    normalizedCaller === agreement.employer.trim() ||
+    normalizedCaller === agreement.contributor.trim();
+  const isEligibleStatus =
+    agreement.status === "Active" || agreement.status === "Paused";
+  return isParty && isEligibleStatus && agreement.dispute_status === "None";
+}
+
+/**
+ * Returns true when the connected address matches the configured arbiter.
+ */
+export function isArbiterAddress(
+  callerAddress: string | null | undefined,
+  arbiterAddress: string | null | undefined,
+): boolean {
+  if (!callerAddress || !arbiterAddress) return false;
+  return callerAddress.trim() === arbiterAddress.trim();
+}
+
+/**
+ * Filters agreements to those with dispute_status === "Raised" that involve
+ * the connected address (employer/contributor) or where the address is the arbiter.
+ */
+export function filterRaisedDisputesForAddress(
+  agreements: readonly Agreement[],
+  address: string | null | undefined,
+  arbiterAddress: string | null | undefined,
+): Agreement[] {
+  if (!address) return [];
+  const normalized = address.trim();
+  const callerIsArbiter = isArbiterAddress(normalized, arbiterAddress);
+
+  return agreements.filter((agreement) => {
+    if (agreement.dispute_status !== "Raised") return false;
+    if (callerIsArbiter) return true;
+    return (
+      agreement.employer.trim() === normalized ||
+      agreement.contributor.trim() === normalized
+    );
+  });
+}
+
+/**
+ * Invokes `raise_dispute(caller, agreement_id)` on stello_pay_contract.
+ */
+export async function raiseDispute(
+  params: RaiseDisputeParams,
+): Promise<{ txHash?: string }> {
+  const networkId = params.networkId ?? "testnet";
+  const contractId = params.contractId ?? getStelloPayContractId(networkId);
+  const client = params.client ?? createSorobanClient();
+
+  try {
+    const request = {
+      contractId,
+      method: "raise_dispute",
+      args: [params.caller, params.agreementId] as const,
+      caller: params.caller,
+      networkId,
+    };
+    await client.simulate(request);
+    const response = await client.invoke(request);
+    return { txHash: response.txHash };
+  } catch (error) {
+    throw parseSorobanContractError(error);
   constructor(message: string, code: SorobanContractError["code"]) {
     super(message);
     this.name = "SorobanContractError";
@@ -87,6 +250,20 @@ export class SorobanContractError extends Error {
   }
 }
 
+/**
+ * Validates the payout split with bigint math, simulates, and invokes
+ * `resolve_dispute(caller, agreement_id, pay_employee, refund_employer)`.
+ */
+export async function resolveDispute(
+  params: ResolveDisputeParams,
+): Promise<{ txHash?: string }> {
+  if (params.remainingBalance !== undefined) {
+    const validation = validateDisputeSplit({
+      payEmployee: params.payEmployee,
+      refundEmployer: params.refundEmployer,
+      remainingBalance: params.remainingBalance,
+    });
+    if (!validation.valid) {
 const POLL_ATTEMPTS = 20;
 const POLL_INTERVAL_MS = 1_000;
 
@@ -107,10 +284,12 @@ function getRpcServer(network: Pick<Network, "id">): SorobanServer {
   return new SorobanServer(url, { allowHttp: url.startsWith("http://") });
 }
 
+/** Encodes an agreement id as u64 when numeric, otherwise as a string. */
 /** Encodes an agreement id as u128 when numeric, otherwise as a string. */
 export function encodeAgreementId(agreementId: string): xdr.ScVal {
   const trimmed = agreementId.trim();
   if (/^\d+$/.test(trimmed)) {
+    return nativeToScVal(BigInt(trimmed), { type: "u64" });
     return nativeToScVal(BigInt(trimmed), { type: "u128" });
   }
   return nativeToScVal(trimmed, { type: "string" });
@@ -140,6 +319,7 @@ function toBigInt(value: unknown, field: string): bigint {
     return BigInt(value.trim());
   }
   throw new SorobanContractError(
+    `Invalid ${field} in EmployeeInfo returned by contract.`,
     `Invalid ${field} in contract response.`,
     "decode",
   );
@@ -150,6 +330,7 @@ function toNumber(value: unknown, field: string): number {
   const num = Number(big);
   if (!Number.isSafeInteger(num)) {
     throw new SorobanContractError(
+      `Invalid ${field} in EmployeeInfo returned by contract.`,
       `Invalid ${field} in contract response.`,
       "decode",
     );
@@ -486,6 +667,7 @@ async function simulateInvocation(
   const simulation = await rpc.simulateTransaction(transaction);
   if (Api.isSimulationError(simulation)) {
     throw new SorobanContractError(
+      simulation.error || `${method} simulation failed.`,
       normalizeSorobanErrorMessage(
         simulation.error || `${method} simulation failed.`,
       ),
@@ -543,6 +725,8 @@ async function submitInvocation(
     }
     if (result.status === Api.GetTransactionStatus.FAILED) {
       throw new SorobanContractError(
+        "InvalidPayout",
+        validation.error ?? "InvalidPayout: split does not match remaining escrow balance.",
         `${method} failed on-chain.`,
         "submission",
       );
@@ -550,12 +734,55 @@ async function submitInvocation(
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
 
+  const networkId = params.networkId ?? "testnet";
+  const contractId = params.contractId ?? getStelloPayContractId(networkId);
+  const client = params.client ?? createSorobanClient();
+
+  try {
+    const request = {
+      contractId,
+      method: "resolve_dispute",
+      args: [
+        params.caller,
+        params.agreementId,
+        params.payEmployee,
+        params.refundEmployer,
+      ] as const,
+      caller: params.caller,
+      networkId,
+    };
+    await client.simulate(request);
+    const response = await client.invoke(request);
+    return { txHash: response.txHash };
+  } catch (error) {
+    throw parseSorobanContractError(error);
+  }
   throw new SorobanContractError(
     `${method} was submitted but not confirmed in time. Transaction hash: ${sendResponse.hash}`,
     "submission",
   );
 }
 
+/**
+ * Reads `get_dispute_status(agreement_id)` from stello_pay_contract.
+ */
+export async function getDisputeStatus(
+  params: GetDisputeStatusParams,
+): Promise<DisputeStatus> {
+  const networkId = params.networkId ?? "testnet";
+  const contractId = params.contractId ?? getStelloPayContractId(networkId);
+  const client = params.client ?? createSorobanClient();
+
+  try {
+    const response = await client.simulate<DisputeStatus>({
+      contractId,
+      method: "get_dispute_status",
+      args: [params.agreementId],
+      networkId,
+    });
+    return response.result ?? "None";
+  } catch (error) {
+    throw parseSorobanContractError(error);
 async function readInvocation(
   context: SorobanCallContext,
   method: string,
@@ -572,6 +799,15 @@ async function readInvocation(
   return retval;
 }
 
+/**
+ * Reads `get_arbiter()` from stello_pay_contract.
+ */
+export async function getArbiter(
+  params: GetArbiterParams = {},
+): Promise<string | null> {
+  const networkId = params.networkId ?? "testnet";
+  const contractId = params.contractId ?? getStelloPayContractId(networkId);
+  const client = params.client ?? createSorobanClient();
 export async function createPayrollAgreement(
   context: SorobanCallContext,
   input: CreatePayrollAgreementInput,
@@ -595,6 +831,17 @@ export async function createPayrollAgreement(
     );
   }
 
+  try {
+    const response = await client.simulate<string | null>({
+      contractId,
+      method: "get_arbiter",
+      args: [],
+      networkId,
+    });
+    return response.result ?? null;
+  } catch (error) {
+    throw parseSorobanContractError(error);
+  }
   const { returnValue, simulatedReturnValue } = await submitInvocation(
     context,
     "create_payroll_agreement",
@@ -608,6 +855,7 @@ export async function createPayrollAgreement(
   return decodeAgreementId(returnValue ?? simulatedReturnValue);
 }
 
+export { getRemainingEscrowBalance };
 export async function addEmployeeToAgreement(
   context: SorobanCallContext,
   input: AddEmployeeInput,

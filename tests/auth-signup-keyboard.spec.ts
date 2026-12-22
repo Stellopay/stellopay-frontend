@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "../e2e/fixtures/test";
 import { expectNoSeriousA11yViolations } from "./axe-helper";
 
 
@@ -21,9 +21,25 @@ async function focusedLabel(page: Page): Promise<string> {
     if (!el) return "none";
     const tag = el.tagName.toLowerCase();
     const aria = el.getAttribute("aria-label") ?? "";
-    const text = (el as HTMLElement).innerText?.slice(0, 40) ?? "";
+    const labelledBy = (el.getAttribute("aria-labelledby") ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ")
+      .trim();
+    const associatedLabels =
+      "labels" in el
+        ? Array.from(
+            (el as HTMLInputElement).labels ?? [],
+            (label) => label.innerText,
+          )
+            .join(" ")
+            .trim()
+        : "";
+    const text = (el as HTMLElement).innerText?.slice(0, 80) ?? "";
     const placeholder = (el as HTMLInputElement).placeholder ?? "";
-    const name = aria || text || placeholder || "";
+    const name =
+      aria || labelledBy || associatedLabels || text || placeholder || "";
     return `${tag}${name ? ` "${name}"` : ""}`;
   });
 }
@@ -100,6 +116,9 @@ test.describe("Sign-up form \u2013 keyboard navigation", () => {
     for (let tabStops = 1; tabStops < 50; tabStops++) {
       await tab(page);
       const current = await focusedLabel(page);
+
+      // Leaving the document for browser chrome is not a focus trap.
+      if (current === "none" || current.startsWith("body")) break;
 
       if (current === lastFocused) {
         stableCount++;
@@ -193,6 +212,7 @@ test.describe("Sign-up form \u2013 password visibility toggle (keyboard)", () =>
 
     await page.keyboard.press("Space");
     await expect(confirmInput).toHaveAttribute("type", "password");
+    await expect(toggles.last()).toHaveAttribute("aria-pressed", "false");
   });
 });
 
@@ -233,11 +253,13 @@ test.describe("Sign-up form \u2013 keyboard validation & errors", () => {
     await page.keyboard.press("Enter");
 
     await expect(
-      page.getByText(/full name must be at least 2 characters/i),
+      page.getByText(/full name must be at least 2 characters/i).first(),
     ).toBeVisible();
-    await expect(page.getByText(/please enter a valid email/i)).toBeVisible();
     await expect(
-      page.getByText(/password must be at least 8 characters/i),
+      page.getByText(/please enter a valid email/i).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/password must be at least 8 characters/i).first(),
     ).toBeVisible();
   });
 
@@ -264,7 +286,7 @@ test.describe("Sign-up form \u2013 keyboard validation & errors", () => {
 
     await submitAfterGuard(page);
 
-    await expect(page.getByText("Passwords don't match")).toBeVisible();
+    await expect(page.getByText("Passwords don't match").first()).toBeVisible();
   });
 
   test("terms checkbox required error via keyboard", async ({ page }) => {
@@ -287,7 +309,9 @@ test.describe("Sign-up form \u2013 keyboard validation & errors", () => {
 
     await submitAfterGuard(page);
 
-    await expect(page.getByText(/you must agree to the terms/i)).toBeVisible();
+    await expect(
+      page.getByText(/you must agree to the terms/i).first(),
+    ).toBeVisible();
   });
 
   test("error messages are visible and form remains operable after validation failure", async ({
@@ -298,7 +322,7 @@ test.describe("Sign-up form \u2013 keyboard validation & errors", () => {
     await page.getByRole("button", { name: /create account/i }).focus();
     await page.keyboard.press("Enter");
 
-    const nameError = page.getByText(/full name must be at least 2/i);
+    const nameError = page.getByText(/full name must be at least 2/i).first();
     await expect(nameError).toBeVisible();
 
     await page.getByLabel(/full name/i).focus();
@@ -324,7 +348,7 @@ test.describe("Sign-up form \u2013 keyboard edge cases", () => {
     await page.goto("/auth/sign-up");
 
     const honeypot = page.locator("#honeypot-field");
-    await expect(honeypot).toHaveAttribute("tabIndex", "-1");
+    await expect(honeypot).toHaveAttribute("tabindex", "-1");
 
     for (let i = 0; i < TAB_LIMIT; i++) {
       await tab(page);
@@ -338,7 +362,10 @@ test.describe("Sign-up form \u2013 keyboard edge cases", () => {
   }) => {
     await page.goto("/auth/sign-up");
 
-    await page.getByLabel(/^password$/i).focus();
+    await page
+      .locator('input[autocomplete="new-password"]')
+      .first()
+      .focus();
     await page.keyboard.type("a");
 
     const reqBox = page.getByRole("region", {
@@ -428,7 +455,10 @@ test.describe("Sign-up form \u2013 accessibility gate", () => {
   }) => {
     await page.goto("/auth/sign-up");
 
-    await page.getByLabel(/^password$/i).focus();
+    await page
+      .locator('input[autocomplete="new-password"]')
+      .first()
+      .focus();
     await page.keyboard.type("TestPass1!");
 
     await expectNoSeriousA11yViolations(page);

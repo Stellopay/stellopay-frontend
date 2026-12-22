@@ -189,7 +189,9 @@ function TicketRow({ ticket }: { ticket: SupportTicket }) {
         {/* Last updated timestamp */}
         <div className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
           <Clock className="h-3.5 w-3.5 flex-shrink-0" />
-          <time dateTime={ticket.lastUpdatedAt}>
+          {/* Demo timestamps are generated at module load, so the server
+              and client values differ by the render gap. */}
+          <time dateTime={ticket.lastUpdatedAt} suppressHydrationWarning>
             {formatRelativeTime(ticket.lastUpdatedAt)}
           </time>
         </div>
