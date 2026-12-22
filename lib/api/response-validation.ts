@@ -84,6 +84,7 @@ const accountSummarySchema = z.object({
   source: z.enum(["horizon", "mock"]).default("mock"),
   network: z.string().default(""),
   nativeBalance: z.string().default("0"),
+  subentryCount: z.number().int().nonnegative().default(0),
   spendableBalance: z.string().default("0"),
   isUnfunded: z.boolean().default(false),
   balances: z.array(accountBalanceSchema).default([]),

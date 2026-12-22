@@ -23,7 +23,7 @@ const accountBalance = {
 const summary = {
   balance: "$ 12.50 USDC", balanceRaw: 12.5, paidThisMonth: "$ 1 USDC",
   paidThisMonthCount: 1, toBePaid: "$ 0", toBePaidCount: 0, walletAddress: "GABC",
-  source: "mock", network: "stellar", nativeBalance: "12.5000000",
+  source: "mock", network: "stellar", nativeBalance: "12.5000000", subentryCount: 2,
   spendableBalance: "11.5000000", isUnfunded: false,
   balances: [accountBalance], trustlines: [],
 };
