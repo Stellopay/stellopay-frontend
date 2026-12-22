@@ -9,6 +9,8 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import QuickTransfer, { type QuickTransferProps } from "./quick-transfer";
+import * as recipientCheck from "@/lib/stellar/recipient-check";
+import { DirtyGuardProvider } from "@/context/dirty-guard-context";
 
 const DEFAULT_RECIPIENTS: QuickTransferProps["recentRecipients"] = [
   {
@@ -23,17 +25,27 @@ const DEFAULT_RECIPIENTS: QuickTransferProps["recentRecipients"] = [
 
 function renderDefault(props?: Partial<QuickTransferProps>) {
   return render(
-    <QuickTransfer
-      recentRecipients={DEFAULT_RECIPIENTS}
-      token="XLM"
-      {...props}
-    />,
+    <DirtyGuardProvider>
+      <QuickTransfer
+        recentRecipients={DEFAULT_RECIPIENTS}
+        token="XLM"
+        {...props}
+      />
+    </DirtyGuardProvider>,
   );
 }
 
 describe("QuickTransfer", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+      address: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+      baseAccount: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+      exists: true,
+      memoRequired: false,
+      trusts: ["USDC"],
+      checkedAt: new Date().toISOString(),
+    });
     if (typeof HTMLElement.prototype.scrollIntoView !== "function") {
       HTMLElement.prototype.scrollIntoView = () => {};
     }
@@ -254,6 +266,77 @@ describe("QuickTransfer", () => {
       expect(
         screen.getByText(/Amount can have up to 7 decimal places/),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("on-chain recipient verification", () => {
+    it("blocks memo-less submit when SEP-0029 memoRequired is true", async () => {
+      vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+        address: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        baseAccount: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        exists: true,
+        memoRequired: true,
+        trusts: ["USDC"],
+        checkedAt: new Date().toISOString(),
+      });
+
+      renderDefault({ token: "USDC" });
+      await userEvent.type(
+        screen.getByLabelText(/Recipient/i),
+        "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+      );
+      await userEvent.type(screen.getByLabelText(/Amount \(USDC\)/), "25");
+
+      expect(
+        await screen.findByTestId("qt-memo-required-block"),
+      ).toHaveTextContent(/SEP-0029/i);
+      const submitBtn = screen.getByRole("button", { name: /Review Transfer/i });
+      expect(submitBtn).toBeDisabled();
+
+      await userEvent.type(screen.getByLabelText(/Memo \(Required\)/i), "MEMO1");
+      expect(submitBtn).toBeEnabled();
+    });
+
+    it("warns on missing trustline for non-XLM token", async () => {
+      vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+        address: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        baseAccount: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        exists: true,
+        memoRequired: false,
+        trusts: [],
+        checkedAt: new Date().toISOString(),
+      });
+
+      renderDefault({ token: "USDC" });
+      await userEvent.type(
+        screen.getByLabelText(/Recipient/i),
+        "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+      );
+
+      expect(
+        await screen.findByTestId("qt-onchain-warnings"),
+      ).toHaveTextContent(/trustline for USDC/i);
+    });
+
+    it("warns on unfunded account for non-XLM token", async () => {
+      vi.spyOn(recipientCheck, "checkRecipientAccount").mockResolvedValue({
+        address: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        baseAccount: "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+        exists: false,
+        memoRequired: false,
+        trusts: [],
+        checkedAt: new Date().toISOString(),
+      });
+
+      renderDefault({ token: "USDC" });
+      await userEvent.type(
+        screen.getByLabelText(/Recipient/i),
+        "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV",
+      );
+
+      expect(
+        await screen.findByTestId("qt-onchain-warnings"),
+      ).toHaveTextContent(/not funded/i);
     });
   });
 });

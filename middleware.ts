@@ -14,6 +14,7 @@ const PROTECTED_ROUTES = [
   "/recipients",
   "/notifications",
   "/approvals",
+  "/disputes",
   "/reports",
   "/payroll",
 ];
@@ -29,6 +30,7 @@ const PUBLIC_ROUTES = [
   "/verify-email",
   "/help",
   "/offline",
+  "/pay",
   "/_next",
   "/api",
   "/favicon.ico",

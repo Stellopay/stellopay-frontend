@@ -54,6 +54,7 @@ vi.mock("@/public/svg/svg", () => ({
   DashBoardIcon: () => <svg aria-hidden="true" />,
   TransactionIcon: () => <svg aria-hidden="true" />,
   HelpCircleIcon: () => <svg aria-hidden="true" />,
+  ReportIcon: () => <svg aria-hidden="true" />,
   SettinIcon: () => <svg aria-hidden="true" />,
 }));
 
@@ -144,6 +145,27 @@ describe("NavLink aria-current", () => {
       "aria-current",
       "page",
     );
+  });
+
+  it("renders every sidebar entry", () => {
+    render(<NavLink />);
+
+    const sidebarLinks: [string | RegExp, string][] = [
+      ["Dashboard", "/dashboard"],
+      ["Account Summary", "/account-summary"],
+      [/^Transactions/, "/transactions"],
+      ["Recipients", "/recipients"],
+      ["Notifications", "/notifications"],
+      ["Approvals", "/approvals"],
+      ["Requests", "/requests"],
+      ["Reports", "/reports"],
+      ["Help/Support", "/help/support"],
+      ["Settings", "/settings/preferences"],
+    ];
+
+    for (const [name, href] of sidebarLinks) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
   });
 
   it("adds an active, accessible link for payment approvals", () => {

@@ -64,6 +64,12 @@ describe("security-headers", () => {
     ]) {
       expect(connectSrc).toContain(host);
     }
+    expect(buildCsp("request-nonce", false)).toContain("connect-src");
+  });
+
+  it("rejects unsafe inline scripts and eval in script-src", () => {
+    const scriptSrc = CSP_DIRECTIVES.find((d) => d.startsWith("script-src"));
+    expect(scriptSrc).toBe("script-src 'nonce-request-nonce' 'strict-dynamic'");
   });
 
   it("rejects unsafe inline scripts and eval in script-src", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useTransition, useId } from "react";
+import { useState, useRef, useTransition, useId, useEffect, useMemo } from "react";
 import {
   Upload,
   Download,
@@ -29,6 +29,21 @@ import {
 import { downloadCsvContent } from "@/utils/csvUtils";
 import { submitBatch, SubmitBatchResponse } from "@/lib/api/payments";
 import { truncateStellarAddress } from "@/utils/stellarAddress";
+import { useWallet } from "@/context/wallet-context";
+import type { Network } from "@/types/wallet";
+import {
+  checkRecipientsBatch,
+  DEFAULT_BATCH_CONCURRENCY,
+  evaluateRecipientPayment,
+  type RecipientAccountStatus,
+} from "@/lib/stellar/recipient-check";
+
+const FALLBACK_NETWORK: Network = {
+  id: "testnet",
+  name: "Testnet",
+  passphrase: "Test SDF Network ; September 2015",
+  isTestnet: true,
+};
 
 export default function BatchPayrollPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -42,12 +57,91 @@ export default function BatchPayrollPage() {
 
   const [validationResult, setValidationResult] = useState<BatchValidationResult | null>(null);
   const [excludedRowNumbers, setExcludedRowNumbers] = useState<Set<number>>(new Set());
+  const [skipOnChainChecks, setSkipOnChainChecks] = useState(false);
+  const [isCheckingOnChain, setIsCheckingOnChain] = useState(false);
+  const [onChainResults, setOnChainResults] = useState<
+    Map<string, RecipientAccountStatus | Error>
+  >(new Map());
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState<SubmitBatchResponse | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const fileInputId = useId();
+  const skipChecksId = useId();
+
+  let activeNetwork: Network = FALLBACK_NETWORK;
+  try {
+    const wallet = useWallet();
+    if (wallet?.network) {
+      activeNetwork = wallet.network;
+    }
+  } catch {
+    activeNetwork = FALLBACK_NETWORK;
+  }
+
+  useEffect(() => {
+    if (!validationResult || skipOnChainChecks) {
+      setOnChainResults(new Map());
+      setIsCheckingOnChain(false);
+      return;
+    }
+
+    const addresses = validationResult.rows
+      .filter((r) => r.isValid && r.data.address)
+      .map((r) => r.data.address);
+
+    if (addresses.length === 0) {
+      setOnChainResults(new Map());
+      setIsCheckingOnChain(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    setIsCheckingOnChain(true);
+
+    void checkRecipientsBatch(addresses, activeNetwork, {
+      concurrency: DEFAULT_BATCH_CONCURRENCY,
+      signal: controller.signal,
+    })
+      .then((results) => {
+        if (active) {
+          setOnChainResults(results);
+          setIsCheckingOnChain(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setIsCheckingOnChain(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [validationResult, skipOnChainChecks, activeNetwork]);
+
+  const rowEvaluations = useMemo(() => {
+    const map = new Map<
+      number,
+      { blocked: boolean; blockReason: string | null; warnings: string[] }
+    >();
+    if (!validationResult || skipOnChainChecks) return map;
+
+    for (const row of validationResult.rows) {
+      const normalized = row.data.address.trim().toUpperCase();
+      const result = onChainResults.get(normalized);
+      if (result && !(result instanceof Error)) {
+        map.set(
+          row.rowNumber,
+          evaluateRecipientPayment(result, row.data.asset, row.data.memo),
+        );
+      }
+    }
+    return map;
+  }, [validationResult, skipOnChainChecks, onChainResults]);
 
   // Handle file selection and validation
   async function handleFile(file: File) {
@@ -159,6 +253,8 @@ export default function BatchPayrollPage() {
     setFileError(null);
     setValidationResult(null);
     setExcludedRowNumbers(new Set());
+    setOnChainResults(new Map());
+    setIsCheckingOnChain(false);
     setSubmitSuccess(null);
     setSubmitError(null);
     if (fileInputRef.current) {
@@ -169,10 +265,11 @@ export default function BatchPayrollPage() {
   async function handleSubmitBatch() {
     if (!validationResult) return;
 
-    // Filter rows that are both valid and not excluded
-    const activeValidRows = validationResult.rows.filter(
-      (r) => r.isValid && !excludedRowNumbers.has(r.rowNumber),
-    );
+    // Filter rows that are valid, not blocked by SEP-0029, and not excluded
+    const activeValidRows = validationResult.rows.filter((r) => {
+      const evalRes = rowEvaluations.get(r.rowNumber);
+      return r.isValid && !evalRes?.blocked && !excludedRowNumbers.has(r.rowNumber);
+    });
 
     if (activeValidRows.length === 0) {
       setSubmitError("No valid rows selected for batch payment.");
@@ -206,7 +303,10 @@ export default function BatchPayrollPage() {
 
   // Active totals calculation
   const activeValidRows = validationResult
-    ? validationResult.rows.filter((r) => r.isValid && !excludedRowNumbers.has(r.rowNumber))
+    ? validationResult.rows.filter((r) => {
+        const evalRes = rowEvaluations.get(r.rowNumber);
+        return r.isValid && !evalRes?.blocked && !excludedRowNumbers.has(r.rowNumber);
+      })
     : [];
 
   const activeTotalsByAsset = activeValidRows.reduce((acc, row) => {
@@ -304,6 +404,22 @@ export default function BatchPayrollPage() {
                   "Select CSV File"
                 )}
               </Button>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between gap-2 text-xs text-zinc-400">
+              <label
+                htmlFor={skipChecksId}
+                className="inline-flex items-center gap-2 cursor-pointer select-none"
+              >
+                <input
+                  id={skipChecksId}
+                  type="checkbox"
+                  checked={skipOnChainChecks}
+                  onChange={(e) => setSkipOnChainChecks(e.target.checked)}
+                  className="h-4 w-4 rounded border-zinc-600 bg-zinc-800 accent-purple-500"
+                />
+                <span>Skip on-chain checks (recommended for very large files)</span>
+              </label>
             </div>
 
             {fileError && (
@@ -448,6 +564,22 @@ export default function BatchPayrollPage() {
             </div>
 
             <div className="flex items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={skipOnChainChecks}
+                  onChange={(e) => setSkipOnChainChecks(e.target.checked)}
+                  aria-label="Skip on-chain checks"
+                  className="h-4 w-4 rounded border-zinc-600 bg-zinc-800 accent-purple-500"
+                />
+                <span>Skip on-chain checks</span>
+              </label>
+              {isCheckingOnChain && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Checking accounts...
+                </span>
+              )}
               <Button
                 variant="default"
                 disabled={isSubmitting || activeValidRows.length === 0}
@@ -526,6 +658,16 @@ export default function BatchPayrollPage() {
                 <tbody className="divide-y divide-zinc-800">
                   {validationResult.rows.map((row) => {
                     const isExcluded = excludedRowNumbers.has(row.rowNumber);
+                    const evalRes = rowEvaluations.get(row.rowNumber);
+                    const isBlocked = Boolean(evalRes?.blocked);
+                    const rowErrors = [
+                      ...row.errors,
+                      ...(evalRes?.blocked && evalRes.blockReason
+                        ? [evalRes.blockReason]
+                        : []),
+                    ];
+                    const rowWarnings = evalRes?.warnings ?? [];
+                    const effectiveValid = row.isValid && !isBlocked;
 
                     return (
                       <tr
@@ -552,17 +694,26 @@ export default function BatchPayrollPage() {
                           {row.data.memo || "—"}
                         </td>
                         <td className="px-4 py-3 text-xs">
-                          {row.isValid ? (
-                            <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30">
-                              Valid
-                            </Badge>
+                          {effectiveValid ? (
+                            <div className="space-y-1">
+                              <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30">
+                                Valid
+                              </Badge>
+                              {rowWarnings.length > 0 && (
+                                <div className="text-[11px] text-amber-400 leading-tight">
+                                  {rowWarnings.map((warn, wIdx) => (
+                                    <div key={wIdx}>⚠ {warn}</div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           ) : (
                             <div className="space-y-1">
                               <Badge className="bg-red-500/20 text-red-300 border-red-500/30">
                                 Invalid
                               </Badge>
                               <div className="text-[11px] text-red-400 leading-tight">
-                                {row.errors.map((err, eIdx) => (
+                                {rowErrors.map((err, eIdx) => (
                                   <div key={eIdx}>• {err}</div>
                                 ))}
                               </div>
