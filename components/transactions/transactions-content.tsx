@@ -148,7 +148,7 @@ export default function TransactionsContent() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { address } = useWallet();
+  const { address, network } = useWallet();
 
   const {
     allTags,
@@ -317,6 +317,8 @@ export default function TransactionsContent() {
           },
           page: 1,
           pageSize: MAX_TRANSACTION_PAGE_SIZE,
+          address,
+          network,
         });
         setExportPreviewCount(result.total);
       } catch (err) {
@@ -325,7 +327,7 @@ export default function TransactionsContent() {
         setIsLoadingPreview(false);
       }
     },
-    [],
+    [address, network],
   );
 
   const handleExport = useCallback(
@@ -343,6 +345,8 @@ export default function TransactionsContent() {
           },
           page: 1,
           pageSize: MAX_TRANSACTION_PAGE_SIZE,
+          address,
+          network,
         });
         const displayRows = result.data.map((t) =>
           toTransactionProps(t, getTagNamesForTransaction),
@@ -359,7 +363,7 @@ export default function TransactionsContent() {
         setIsExporting(false);
       }
     },
-    [getTagNamesForTransaction],
+    [getTagNamesForTransaction, address, network],
   );
 
   const handleExportDialogClose = useCallback(() => {
@@ -714,7 +718,7 @@ export default function TransactionsContent() {
                 />
                 <div className="print:hidden">
                   <TransactionsPagination
-                    totalItems={data?.total ?? 0}
+                    totalItems={data?.total ?? null}
                     currentPage={currentPage}
                     itemsPerPage={itemsPerPage}
                     onPageChange={handlePageChange}

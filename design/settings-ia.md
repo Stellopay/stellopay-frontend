@@ -49,9 +49,10 @@ types can be independently enabled for email, push, and SMS delivery.
 - **Product updates** — new features and policy changes (opt-in)
 - **Marketing and announcements** — campaigns and educational content (opt-in)
 - Channels: **Email**, **Push**, **SMS**
+- **Digest frequency** — per-channel radio selector (`Immediate`, `Daily digest`, `Weekly digest`) shown for each channel that has at least one notification type enabled. Stored flat payloads from older versions are migrated automatically via `migrateNotificationSettings()`.
 
 The **Alerts enabled** summary card reflects the total count of enabled
-channel–type pairs (max 12). The count is derived from live state, not a
+channel–type pairs (max 12; digest frequency strings are excluded). The count is derived from live state, not a
 hardcoded string.
 
 Accessibility notes:

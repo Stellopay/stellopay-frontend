@@ -1,9 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useWallet } from "@/context/wallet-context";
 import { useRequests, RequestStatus } from "@/lib/requests-store";
 import { buildSep7Uri } from "@/lib/stellar/sep7";
+import { loadInvoices } from "@/lib/invoices-store";
+import { checkAccountPayments } from "@/lib/reconciliation";
+import { createAccountScope } from "@/lib/realtime-registry";
+import { toast } from "sonner";
 import { copyToClipboardWithTimeout } from "@/utils/clipboardUtils";
 import { QrCode } from "@/components/ui/qr-code";
 import {
@@ -18,17 +22,92 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Plus, Copy, Check, Clock, AlertCircle, Trash2, QrCode as QrCodeIcon } from "lucide-react";
+import {
+  Plus,
+  Copy,
+  Check,
+  Clock,
+  AlertCircle,
+  Trash2,
+  QrCode as QrCodeIcon,
+  RefreshCw,
+} from "lucide-react";
 import { format, formatDistanceToNow } from "date-fns";
 import { cn } from "@/utils/commonUtils";
 
+function txExplorerUrl(networkId: string, txHash: string): string {
+  const network = networkId === "stellar" ? "public" : networkId;
+  return `https://stellar.expert/explorer/${network}/tx/${encodeURIComponent(txHash)}`;
+}
+
 export default function RequestsPage() {
-  const { address } = useWallet();
+  const { address, network } = useWallet();
+  const account = createAccountScope(network?.id ?? "stellar", address);
   const { requests, addRequest, updateRequestStatus, deleteRequest, updateExpiredRequests } = useRequests();
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [isQrDialogOpen, setIsQrDialogOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const checkingRef = useRef(false);
+
+  const checkPayments = useCallback(
+    async (silent = false) => {
+      if (!address || !network?.id) return;
+      if (checkingRef.current) return;
+      checkingRef.current = true;
+      setChecking(true);
+      try {
+        const matches = await checkAccountPayments({
+          account,
+          address,
+          network,
+          invoices: loadInvoices(account),
+          requests,
+          applyRequestMatch: (match) => {
+            updateRequestStatus(
+              match.itemId,
+              match.status === "paid" ? "Paid" : "Partially Paid",
+              {
+                txHash: match.txHash,
+                paidAt: match.paidAt,
+                paidAmount: match.receivedAmount,
+              },
+            );
+          },
+        });
+        if (matches.length > 0) {
+          toast.success(
+            matches.length === 1
+              ? "1 incoming payment matched."
+              : `${matches.length} incoming payments matched.`,
+          );
+        } else if (!silent) {
+          toast.success("No new payments found.");
+        }
+      } catch (error) {
+        if (!silent) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : "Could not check payments.",
+          );
+        }
+      } finally {
+        checkingRef.current = false;
+        setChecking(false);
+      }
+    },
+    [account, address, network, requests, updateRequestStatus],
+  );
+
+  useEffect(() => {
+    const onFocus = () => {
+      void checkPayments(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [checkPayments]);
 
   // Form state
   const [amount, setAmount] = useState("");
@@ -141,6 +220,13 @@ export default function RequestsPage() {
             Paid
           </span>
         );
+      case "Partially Paid":
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+            <Clock className="w-3 h-3" />
+            Partially Paid
+          </span>
+        );
       case "Expired":
         return (
           <span className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-full bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">
@@ -165,7 +251,17 @@ export default function RequestsPage() {
             Create and track SEP-0007 payment requests with shareable links
           </p>
         </div>
-        <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void checkPayments(false)}
+            disabled={checking}
+          >
+            <RefreshCw className="w-4 h-4 mr-2" />
+            {checking ? "Checking..." : "Check payments"}
+          </Button>
+          <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
           <DialogTrigger asChild>
             <Button>
               <Plus className="w-4 h-4 mr-2" />
@@ -252,6 +348,7 @@ export default function RequestsPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {requests.length === 0 ? (
@@ -317,6 +414,16 @@ export default function RequestsPage() {
                         <p className="text-xs text-zinc-500 dark:text-zinc-400">
                           Expires: {formatDistanceToNow(new Date(request.expiresAt), { addSuffix: true })}
                         </p>
+                      )}
+                      {request.txHash && (
+                        <a
+                          href={txExplorerUrl(network?.id ?? "stellar", request.txHash)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-1 inline-block text-xs text-blue-700 underline underline-offset-2 dark:text-blue-300"
+                        >
+                          View transaction
+                        </a>
                       )}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">

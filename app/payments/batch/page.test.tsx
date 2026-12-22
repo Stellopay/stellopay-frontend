@@ -4,9 +4,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import BatchPayrollPage from "./page";
 import * as paymentsApi from "@/lib/api/payments";
 import * as csvUtils from "@/utils/csvUtils";
+import * as recipientCheck from "@/lib/stellar/recipient-check";
 
 const VALID_ADDR_1 = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-const VALID_ADDR_2 = "GAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHV4";
+const VALID_ADDR_2 = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
 describe("app/payments/batch/page.tsx", () => {
   beforeEach(() => {
@@ -64,7 +65,7 @@ describe("app/payments/batch/page.tsx", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Total Rows/i)).toBeInTheDocument();
-      expect(screen.getByText("2")).toBeInTheDocument();
+      expect(screen.getAllByText("2").length).toBeGreaterThanOrEqual(1);
     });
 
     // Check table headers and rows
@@ -116,5 +117,73 @@ describe("app/payments/batch/page.tsx", () => {
         ],
       }),
     );
+  });
+
+  it("blocks memo-less rows for SEP-0029 memo-required recipients and shows trustline warnings", async () => {
+    vi.spyOn(recipientCheck, "checkRecipientsBatch").mockResolvedValue(
+      new Map([
+        [
+          VALID_ADDR_1,
+          {
+            address: VALID_ADDR_1,
+            baseAccount: VALID_ADDR_1,
+            exists: true,
+            memoRequired: true,
+            trusts: ["USDC"],
+            checkedAt: new Date().toISOString(),
+          },
+        ],
+        [
+          VALID_ADDR_2,
+          {
+            address: VALID_ADDR_2,
+            baseAccount: VALID_ADDR_2,
+            exists: true,
+            memoRequired: false,
+            trusts: [],
+            checkedAt: new Date().toISOString(),
+          },
+        ],
+      ]),
+    );
+
+    render(<BatchPayrollPage />);
+
+    const csv = [
+      "address,amount,asset,memo",
+      `${VALID_ADDR_1},100,USDC,`,
+      `${VALID_ADDR_2},50,USDC,Bonus`,
+    ].join("\n");
+
+    const file = new File([csv], "payroll.csv", { type: "text/csv" });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    expect(await screen.findByText(/SEP-0029/i)).toBeInTheDocument();
+    expect(screen.getByText(/trustline for USDC/i)).toBeInTheDocument();
+    // Only 1 of the 2 rows is submittable because row 1 is blocked without memo
+    expect(screen.getByText(/Submit Batch \(1 payments\)/i)).toBeInTheDocument();
+  });
+
+  it("skips on-chain checks when the toggle is enabled", async () => {
+    const batchSpy = vi.spyOn(recipientCheck, "checkRecipientsBatch");
+    const user = userEvent.setup();
+
+    render(<BatchPayrollPage />);
+    const toggle = screen.getByLabelText(/Skip on-chain checks/i);
+    await user.click(toggle);
+
+    const csv = [
+      "address,amount,asset,memo",
+      `${VALID_ADDR_1},100,USDC,`,
+    ].join("\n");
+    const file = new File([csv], "payroll.csv", { type: "text/csv" });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Submit Batch \(1 payments\)/i)).toBeInTheDocument();
+    });
+    expect(batchSpy).not.toHaveBeenCalled();
   });
 });

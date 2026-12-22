@@ -8,6 +8,7 @@ import {
   generateErrorReportCsv,
   getBatchTemplateCsv,
 } from "./batch-payments";
+import { parseAmountToStroops as parseAmountToStroopsShared } from "@/utils/amountUtils";
 
 const VALID_ADDR_1 = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const VALID_ADDR_2 = "GAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHV4";
@@ -38,6 +39,39 @@ describe("lib/batch-payments.ts", () => {
       expect(sumExactAmounts(["0.1", "0.2"])).toBe("0.3");
       expect(sumExactAmounts(["100.0000001", "200.0000009"])).toBe("300.000001");
       expect(sumExactAmounts(["0.0000001", "0.0000002", "0.0000003"])).toBe("0.0000006");
+    });
+
+    it("agrees with the shared amountUtils parser on a shared input table", () => {
+      const inputs = ["1", "0.0000001", "1.12345678", " 2 ", "-1", "1e3", ""];
+
+      for (const input of inputs) {
+        const shared = parseAmountToStroopsShared(input, { allowZero: false });
+
+        let batchAccepted = true;
+        let batchValue: bigint | undefined;
+        try {
+          batchValue = parseAmountToStroops(input);
+        } catch {
+          batchAccepted = false;
+        }
+
+        expect(batchAccepted, `batch parser accept/reject for ${JSON.stringify(input)}`).toBe(
+          shared.ok,
+        );
+        if (shared.ok && batchAccepted) {
+          expect(batchValue, `batch parser value for ${JSON.stringify(input)}`).toBe(shared.stroops);
+        }
+
+        const rowResult = batchRowSchema.safeParse({
+          address: VALID_ADDR_1,
+          amount: input,
+          asset: "XLM",
+        });
+        expect(
+          rowResult.success,
+          `batchRowSchema accept/reject for ${JSON.stringify(input)}`,
+        ).toBe(shared.ok);
+      }
     });
   });
 
