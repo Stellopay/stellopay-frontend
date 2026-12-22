@@ -17,7 +17,8 @@ import {
   Wallet,
 } from "lucide-react";
 
-import { useDirtyForm, useWallet } from "@/context/wallet-context";
+import { useWallet } from "@/context/wallet-context";
+import { useDirtyGuard } from "@/hooks/useDirtyGuard";
 import { usePendingAction } from "@/hooks/usePendingAction";
 import { useUnsavedChangesGuard } from "@/hooks/useUnsavedChangesGuard";
 import {
@@ -238,7 +239,7 @@ export default function NewPaymentPage({
   const { clearDirty } = useUnsavedChangesGuard(hasUnsavedInput, {
     message: "You have unsaved changes. Leave this page and discard them?",
   });
-  useDirtyForm(hasUnsavedInput);
+  useDirtyGuard(hasUnsavedInput);
 
   useEffect(() => {
     return () => {

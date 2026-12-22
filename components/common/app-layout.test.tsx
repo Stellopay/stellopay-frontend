@@ -47,7 +47,11 @@ vi.mock("@/context/wallet-context", () => ({
     connect: vi.fn(),
     disconnect: vi.fn(),
   }),
-  useDirtyGuard: () => ({ confirmDiscard: () => true }),
+}));
+
+vi.mock("@/context/dirty-guard-context", () => ({
+  useDirtyGuard: () => ({ confirmNavigation: () => true }),
+  DirtyGuardProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
 vi.mock("./shortcut-help-modal", () => ({

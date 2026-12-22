@@ -14,7 +14,8 @@ import { CommandPalette } from "./command-palette";
 import { NAV_LINKS } from "./nav-link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "@/context/theme-context";
-import { useDirtyGuard, useWallet } from "@/context/wallet-context";
+import { useDirtyGuard } from "@/context/dirty-guard-context";
+import { useWallet } from "@/context/wallet-context";
 import { SEARCHABLE_CONTROLS } from "@/components/settings-search";
 import { registerCommand, type Command } from "@/lib/command-registry";
 import { getTransactions, MAX_TRANSACTION_PAGE_SIZE } from "@/lib/api";
@@ -35,10 +36,10 @@ export default function AppLayout({ children }: AppLayoutProps) {
   const router = useRouter();
   const { toggleTheme } = useTheme();
   const { address, connect, disconnect } = useWallet();
-  const { confirmDiscard } = useDirtyGuard();
+  const { confirmNavigation } = useDirtyGuard();
   const navigate = useCallback(
     (href: string) => {
-      if (!confirmDiscard()) return;
+      if (!confirmNavigation()) return;
       const navigationEvent = new CustomEvent("stellopay:command-navigation", {
         detail: { href },
         cancelable: true,
@@ -46,7 +47,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
       window.dispatchEvent(navigationEvent);
       if (!navigationEvent.defaultPrevented) router.push(href);
     },
-    [confirmDiscard, router],
+    [confirmNavigation, router],
   );
   const { isSidebarOpen, setSidebarOpen, isMobile } = useSidebar();
   const { isOpen: isShortcutModalOpen, close: closeShortcutModal } =
