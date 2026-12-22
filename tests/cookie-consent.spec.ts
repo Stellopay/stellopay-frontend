@@ -4,13 +4,14 @@
 //   1. Accepting the banner dismisses it and the choice survives a reload.
 //   2. Declining behaves the same way for the opposite choice.
 //   3. A fresh browser context (no stored choice) shows the banner again.
-//   4. Dismissing via the close button hides the banner without persisting.
+//   4. The banner stays visible on Escape (there is no dismiss-only control)
+//      and writes no preference.
 //   5. The banner is accessible via keyboard navigation.
 //   6. The banner renders correctly across mobile breakpoints.
 //   7. The banner renders correctly in dark mode.
 //   8. The banner passes an axe-core accessibility scan.
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../e2e/fixtures/test";
 import { expectNoSeriousA11yViolations } from "./axe-helper";
 
 const CONSENT_STORAGE_KEY = "stellopay.cookie-consent";
@@ -25,7 +26,7 @@ const VIEWPORTS = {
 };
 
 // ---------------------------------------------------------------------------
-// Persistence — accept / reject / close
+// Persistence — accept / decline
 // ---------------------------------------------------------------------------
 
 test.describe("Cookie consent banner", () => {
@@ -37,7 +38,7 @@ test.describe("Cookie consent banner", () => {
     const banner = page.getByTestId("cookie-consent-banner");
     await expect(banner).toBeVisible();
 
-    await page.getByTestId("cookie-consent-accept").click();
+    await banner.getByRole("button", { name: "Accept cookies" }).click();
 
     await expect(banner).not.toBeVisible();
 
@@ -63,7 +64,7 @@ test.describe("Cookie consent banner", () => {
     const banner = page.getByTestId("cookie-consent-banner");
     await expect(banner).toBeVisible();
 
-    await page.getByTestId("cookie-consent-reject").click();
+    await banner.getByRole("button", { name: "Decline cookies" }).click();
 
     await expect(banner).not.toBeVisible();
 
@@ -75,7 +76,7 @@ test.describe("Cookie consent banner", () => {
       (key) => window.localStorage.getItem(key),
       CONSENT_STORAGE_KEY,
     );
-    expect(stored).toBe("rejected");
+    expect(stored).toBe("declined");
   });
 
   test("a fresh browser context shows the banner again", async ({ page }) => {
@@ -87,7 +88,7 @@ test.describe("Cookie consent banner", () => {
     await expect(banner).toBeVisible();
   });
 
-  test("dismissing the banner via close button hides it but the banner reappears on reload", async ({
+  test("banner has no dismiss-only control: Escape leaves it visible and stores no choice", async ({
     page,
   }) => {
     await page.goto("/");
@@ -95,12 +96,9 @@ test.describe("Cookie consent banner", () => {
     const banner = page.getByTestId("cookie-consent-banner");
     await expect(banner).toBeVisible();
 
-    await page.getByTestId("cookie-consent-close").click();
+    await page.keyboard.press("Escape");
+    await expect(banner).toBeVisible();
 
-    await expect(banner).not.toBeVisible();
-
-    // After dismissal via close, no preference was stored so the banner
-    // reappears on the next page load.
     await page.reload();
     await expect(banner).toBeVisible();
 
@@ -109,6 +107,24 @@ test.describe("Cookie consent banner", () => {
       CONSENT_STORAGE_KEY,
     );
     expect(stored).toBeNull();
+  });
+
+  test("banner exposes exactly the accept and decline actions", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const banner = page.getByTestId("cookie-consent-banner");
+    await expect(banner).toBeVisible();
+
+    const buttons = banner.getByRole("button");
+    await expect(buttons).toHaveCount(2);
+    await expect(
+      banner.getByRole("button", { name: "Accept cookies" }),
+    ).toBeVisible();
+    await expect(
+      banner.getByRole("button", { name: "Decline cookies" }),
+    ).toBeVisible();
   });
 
   // -------------------------------------------------------------------------
@@ -123,11 +139,13 @@ test.describe("Cookie consent banner", () => {
     const banner = page.getByTestId("cookie-consent-banner");
     await expect(banner).toBeVisible();
 
-    // Tab to the Reject button and activate with Enter.
-    const rejectBtn = page.getByTestId("cookie-consent-reject");
-    await rejectBtn.focus();
-    await expect(rejectBtn).toBeFocused();
-    await rejectBtn.press("Enter");
+    // Focus the Reject button and activate with Enter.
+    const declineBtn = banner.getByRole("button", {
+      name: "Decline cookies",
+    });
+    await declineBtn.focus();
+    await expect(declineBtn).toBeFocused();
+    await declineBtn.press("Enter");
 
     await expect(banner).not.toBeVisible();
 
@@ -135,7 +153,7 @@ test.describe("Cookie consent banner", () => {
       (key) => window.localStorage.getItem(key),
       CONSENT_STORAGE_KEY,
     );
-    expect(stored).toBe("rejected");
+    expect(stored).toBe("declined");
   });
 
   test("accept button is operable via keyboard (Space)", async ({ page }) => {
@@ -144,7 +162,7 @@ test.describe("Cookie consent banner", () => {
     const banner = page.getByTestId("cookie-consent-banner");
     await expect(banner).toBeVisible();
 
-    const acceptBtn = page.getByTestId("cookie-consent-accept");
+    const acceptBtn = banner.getByRole("button", { name: "Accept cookies" });
     await acceptBtn.focus();
     await expect(acceptBtn).toBeFocused();
     // HTML buttons respond to both Enter and Space.
@@ -157,26 +175,6 @@ test.describe("Cookie consent banner", () => {
       CONSENT_STORAGE_KEY,
     );
     expect(stored).toBe("accepted");
-  });
-
-  test("close button is reachable via Tab and operable with Enter", async ({
-    page,
-  }) => {
-    await page.goto("/");
-
-    const banner = page.getByTestId("cookie-consent-banner");
-    await expect(banner).toBeVisible();
-
-    const closeBtn = page.getByTestId("cookie-consent-close");
-    await closeBtn.focus();
-    await expect(closeBtn).toBeFocused();
-    await closeBtn.press("Enter");
-
-    await expect(banner).not.toBeVisible();
-
-    // Close does not write a value — banner reappears on reload.
-    await page.reload();
-    await expect(banner).toBeVisible();
   });
 
   // -------------------------------------------------------------------------
@@ -193,13 +191,16 @@ test.describe("Cookie consent banner", () => {
       const banner = page.getByTestId("cookie-consent-banner");
       await expect(banner).toBeVisible();
 
-      // All three controls must be visible at every breakpoint.
-      await expect(page.getByTestId("cookie-consent-accept")).toBeVisible();
-      await expect(page.getByTestId("cookie-consent-reject")).toBeVisible();
-      await expect(page.getByTestId("cookie-consent-close")).toBeVisible();
+      // Both controls must be visible at every breakpoint.
+      await expect(
+        banner.getByRole("button", { name: "Accept cookies" }),
+      ).toBeVisible();
+      await expect(
+        banner.getByRole("button", { name: "Decline cookies" }),
+      ).toBeVisible();
 
       // Interaction must work at every breakpoint.
-      await page.getByTestId("cookie-consent-accept").click();
+      await banner.getByRole("button", { name: "Accept cookies" }).click();
       await expect(banner).not.toBeVisible();
     });
   }
@@ -217,7 +218,7 @@ test.describe("Cookie consent banner", () => {
     const banner = page.getByTestId("cookie-consent-banner");
     await expect(banner).toBeVisible();
 
-    await page.getByTestId("cookie-consent-accept").click();
+    await banner.getByRole("button", { name: "Accept cookies" }).click();
     await expect(banner).not.toBeVisible();
 
     await page.reload();

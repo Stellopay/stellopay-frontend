@@ -126,6 +126,8 @@ export function sanitizeAuditEventInput(input: AuditEventInput): AuditEvent {
     summary: sanitizeSummary(input.summary),
     severity: input.severity || "info",
     details: Object.keys(sanitizedDetails).length > 0 ? sanitizedDetails : undefined,
+    source: input.source === "chain" ? "chain" : "local",
+    agreementId: input.agreementId,
   };
 }
 
@@ -144,15 +146,20 @@ export function readAuditEvents(): AuditEvent[] {
     }
 
     // Filter to valid objects with at least id, timestamp, type, and summary
-    return parsed.filter(
-      (event): event is AuditEvent =>
-        event &&
-        typeof event === "object" &&
-        typeof event.id === "string" &&
-        typeof event.timestamp === "string" &&
-        typeof event.type === "string" &&
-        typeof event.summary === "string",
-    );
+    return parsed
+      .filter(
+        (event): event is AuditEvent =>
+          event &&
+          typeof event === "object" &&
+          typeof event.id === "string" &&
+          typeof event.timestamp === "string" &&
+          typeof event.type === "string" &&
+          typeof event.summary === "string",
+      )
+      .map((event) => ({
+        ...event,
+        source: event.source === "chain" ? "chain" : "local",
+      }));
   } catch {
     // Corrupt JSON or storage unavailable: return empty array safely
     return [];
@@ -231,8 +238,11 @@ export function filterAuditEvents(
             (v) => v !== null && v !== undefined && String(v).toLowerCase().includes(query),
           )
         : false;
+      const matchesAgreementId = event.agreementId
+        ? event.agreementId.toLowerCase().includes(query)
+        : false;
 
-      if (!matchesSummary && !matchesType && !matchesDetails) {
+      if (!matchesSummary && !matchesType && !matchesDetails && !matchesAgreementId) {
         return false;
       }
     }
@@ -272,12 +282,20 @@ export function exportAuditEventsCsv(events: AuditEvent[]): string {
     "Severity",
     "Summary",
     "Details",
+    "Source",
+    "Agreement ID",
   ];
 
   const headerRow = headers.map(sanitizeCsvCell).join(",");
 
   const rows = events.map((event) => {
     const detailsStr = event.details ? JSON.stringify(event.details) : "";
+    const agreementId =
+      event.agreementId ??
+      (event.details?.agreementId !== null &&
+      event.details?.agreementId !== undefined
+        ? String(event.details.agreementId)
+        : "");
     return [
       sanitizeCsvCell(event.id),
       sanitizeCsvCell(event.timestamp),
@@ -285,6 +303,8 @@ export function exportAuditEventsCsv(events: AuditEvent[]): string {
       sanitizeCsvCell(event.severity || "info"),
       sanitizeCsvCell(event.summary),
       sanitizeCsvCell(detailsStr),
+      sanitizeCsvCell(event.source ?? "local"),
+      sanitizeCsvCell(agreementId),
     ].join(",");
   });
 

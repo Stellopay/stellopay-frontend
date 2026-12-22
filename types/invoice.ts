@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { parseMoneyToMinorUnits, parseTaxRateToBps } from "@/utils/moneyUtils";
+import {
+  calculateInvoiceTotals,
+  parseMoneyToMinorUnits,
+  parseTaxRateToBps,
+} from "@/utils/moneyUtils";
 
 export const INVOICE_FIELD_LIMITS = {
   number: 64,
@@ -8,6 +12,10 @@ export const INVOICE_FIELD_LIMITS = {
   description: 200,
   notes: 1000,
   currency: 8,
+  payTo: 56,
+  assetCode: 12,
+  assetIssuer: 56,
+  referenceMemo: 64,
 } as const;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -85,6 +93,39 @@ const invoiceBaseSchema = z.object({
     .array(lineItemSchema)
     .min(1, "Add at least one line item.")
     .max(100, "An invoice can have at most 100 line items."),
+  /** Stellar address that receives the payment for this invoice. */
+  payTo: z
+    .string()
+    .trim()
+    .max(INVOICE_FIELD_LIMITS.payTo, "Use at most 56 characters.")
+    .optional(),
+  /** Stellar asset the invoice is settled in. */
+  asset: z
+    .object({
+      code: z
+        .string()
+        .trim()
+        .min(1)
+        .max(INVOICE_FIELD_LIMITS.assetCode),
+      issuer: z
+        .string()
+        .trim()
+        .max(INVOICE_FIELD_LIMITS.assetIssuer)
+        .optional(),
+    })
+    .optional(),
+  /** Memo the payer must attach so the payment can be matched to this invoice. */
+  referenceMemo: z
+    .string()
+    .trim()
+    .max(INVOICE_FIELD_LIMITS.referenceMemo)
+    .optional(),
+  /** ISO timestamp of the matched payment (full or partial). */
+  paidAt: z.string().optional(),
+  /** Hash of the matched Stellar transaction. */
+  txHash: z.string().trim().max(64).optional(),
+  /** Amount received in the invoice asset, as a decimal string. */
+  receivedAmount: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -108,6 +149,23 @@ export const invoiceFormSchema = invoiceBaseSchema
     notes: true,
     lineItems: true,
   })
+  .extend({
+    payTo: z
+      .string()
+      .trim()
+      .max(INVOICE_FIELD_LIMITS.payTo, "Use at most 56 characters.")
+      .optional(),
+    assetCode: z
+      .string()
+      .trim()
+      .max(INVOICE_FIELD_LIMITS.assetCode, "Use at most 12 characters.")
+      .optional(),
+    assetIssuer: z
+      .string()
+      .trim()
+      .max(INVOICE_FIELD_LIMITS.assetIssuer, "Use at most 56 characters.")
+      .optional(),
+  })
   .refine((value) => value.dueDate >= value.issueDate, {
     message: "Due date cannot be before the issue date.",
     path: ["dueDate"],
@@ -115,7 +173,7 @@ export const invoiceFormSchema = invoiceBaseSchema
 
 export type Invoice = z.infer<typeof invoiceSchema>;
 export type InvoiceStatus = Invoice["status"];
-export type InvoiceDisplayStatus = InvoiceStatus | "overdue";
+export type InvoiceDisplayStatus = InvoiceStatus | "overdue" | "partially-paid";
 export type InvoiceLineItem = Invoice["lineItems"][number];
 export type InvoiceFormValues = z.infer<typeof invoiceFormSchema>;
 export type InvoiceDraft = Omit<
@@ -123,11 +181,57 @@ export type InvoiceDraft = Omit<
   "id" | "number" | "createdAt" | "updatedAt"
 >;
 
+const STROOPS_PER_MINOR_UNIT = BigInt(100_000);
+const STROOPS_PER_UNIT = BigInt(10_000_000);
+
+function decimalToStroops(value: string): bigint | null {
+  const match = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!match) return null;
+  const fraction = match[2] ?? "";
+  if (fraction.length > 7) return null;
+  return (
+    BigInt(match[1]) * STROOPS_PER_UNIT +
+    BigInt(fraction.padEnd(7, "0") || "0")
+  );
+}
+
+/** Total of an invoice in minor units (cents), or null when it cannot be computed. */
+export function getInvoiceTotalMinorUnits(
+  invoice: Pick<Invoice, "lineItems" | "taxRate">,
+): number | null {
+  try {
+    const totals = calculateInvoiceTotals(
+      invoice.lineItems.map((item) => ({
+        quantity: item.quantity,
+        unitPriceMinorUnits: parseMoneyToMinorUnits(item.unitPrice) ?? 0,
+      })),
+      parseTaxRateToBps(invoice.taxRate) ?? 0,
+    );
+    return totals.totalMinorUnits;
+  } catch {
+    return null;
+  }
+}
+
 export function getInvoiceStatus(
-  invoice: Pick<Invoice, "status" | "dueDate">,
+  invoice: Pick<
+    Invoice,
+    "status" | "dueDate" | "lineItems" | "taxRate" | "receivedAmount"
+  >,
   now: Date = new Date(),
 ): InvoiceDisplayStatus {
   if (invoice.status !== "sent") return invoice.status;
+  if (invoice.receivedAmount) {
+    const received = decimalToStroops(invoice.receivedAmount);
+    const totalMinor = getInvoiceTotalMinorUnits(invoice);
+    if (
+      received !== null &&
+      totalMinor !== null &&
+      received < BigInt(totalMinor) * STROOPS_PER_MINOR_UNIT
+    ) {
+      return "partially-paid";
+    }
+  }
   const dueAt = new Date(`${invoice.dueDate.slice(0, 10)}T23:59:59`);
   if (Number.isNaN(dueAt.getTime())) return invoice.status;
   return dueAt.getTime() < now.getTime() ? "overdue" : "sent";

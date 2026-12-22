@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import robots, { DISALLOWED_PATHS } from "@/app/robots";
 
 describe("robots route", () => {
-  it.each(["/dashboard", "/transactions", "/settings", "/account-summary"])(
+  it.each(["/dashboard", "/transactions", "/settings", "/account-summary", "/pay"])(
     "disallows the private route %s for all crawlers",
     (path) => {
       const result = robots();

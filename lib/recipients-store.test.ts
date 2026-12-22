@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
+/**
+ * Tests for lib/recipients-store.ts
+ */
+
+import { describe, it, expect, beforeEach } from "vitest";
 import {
   loadRecipients,
   saveRecipients,
@@ -14,6 +19,8 @@ import {
   useRecipients,
   getRecipientsStorageKey,
   RECIPIENTS_STORAGE_KEY_PREFIX,
+  recipientsKey,
+  recipientSchema,
   type Recipient,
 } from "./recipients-store";
 import { safeStorage } from "@/utils/safeStorage";
@@ -22,11 +29,35 @@ import { safeStorage } from "@/utils/safeStorage";
 const ADDR_1 = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const ADDR_2 = "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
 const ADDR_3 = "GA4GYKB4JP2K7UABH4GJ6Y5K7UABH4GJ6Y5K7UABH4GJ6Y5K7UABH4GJ6Y";
+const SCOPE = "GABC1234TEST";
 
 describe("recipients-store", () => {
   beforeEach(() => {
+function makeRecipient(id: string): Recipient {
+  return {
+    id,
+    name: `Recipient ${id}`,
+    address: `G${id.padEnd(55, "A")}`,
+    createdAt: "2024-01-01T00:00:00Z",
+  };
+}
+
+beforeEach(() => {
+  if (typeof localStorage !== "undefined") {
     localStorage.clear();
     vi.clearAllMocks();
+  }
+});
+
+describe("recipientsKey", () => {
+  it("produces the correct storage key", () => {
+    expect(recipientsKey("myScope")).toBe("stellopay_recipients_myScope");
+  });
+});
+
+describe("loadRecipients", () => {
+  it("returns an empty array when nothing is stored", () => {
+    expect(loadRecipients(SCOPE)).toEqual([]);
   });
 
   describe("storage and corrupt data handling", () => {
@@ -87,6 +118,12 @@ describe("recipients-store", () => {
       expect(scopeB).toHaveLength(1);
       expect(scopeB[0].name).toBe("Bob");
     });
+  it("returns stored recipients after a save", () => {
+    const recipients = [makeRecipient("r1"), makeRecipient("r2")];
+    saveRecipients(SCOPE, recipients);
+    const loaded = loadRecipients(SCOPE);
+    expect(loaded).toHaveLength(2);
+    expect(loaded.map((r) => r.id).sort()).toEqual(["r1", "r2"]);
   });
 
   describe("addRecipient", () => {
@@ -142,6 +179,11 @@ describe("recipients-store", () => {
         }),
       ).toThrow(/already exists/i);
     });
+  it("isolates data between scopes", () => {
+    saveRecipients("scope-a", [makeRecipient("a1")]);
+    saveRecipients("scope-b", [makeRecipient("b1")]);
+    expect(loadRecipients("scope-a").map((r) => r.id)).toEqual(["a1"]);
+    expect(loadRecipients("scope-b").map((r) => r.id)).toEqual(["b1"]);
   });
 
   describe("updateRecipient", () => {
@@ -190,6 +232,20 @@ describe("recipients-store", () => {
         }),
       ).toThrow(/not found/i);
     });
+  it("drops records that fail schema validation", () => {
+    const key = recipientsKey(SCOPE);
+    // Write a mix of valid and invalid records directly to localStorage
+    localStorage.setItem(
+      key,
+      JSON.stringify([
+        makeRecipient("valid"),
+        { id: "bad" }, // missing required fields
+        { id: "", name: "empty-id", address: "G...", createdAt: "x" }, // id too short
+      ]),
+    );
+    const loaded = loadRecipients(SCOPE);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].id).toBe("valid");
   });
 
   describe("deleteRecipient", () => {
@@ -209,12 +265,20 @@ describe("recipients-store", () => {
       const res = deleteRecipient("scope", "unknown-id");
       expect(res).toBe(false);
     });
+  it("returns empty array when stored JSON is not an array", () => {
+    localStorage.setItem(recipientsKey(SCOPE), JSON.stringify({ id: "r1" }));
+    expect(loadRecipients(SCOPE)).toEqual([]);
   });
 
   describe("markRecipientUsed & getRecentRecipients", () => {
     it("orders recent recipients by lastUsedAt and maps to { address, label }", () => {
       const r1 = addRecipient("scope", { name: "R1", address: ADDR_1 });
       const r2 = addRecipient("scope", { name: "R2", address: ADDR_2 });
+  it("returns empty array when stored value is malformed JSON", () => {
+    localStorage.setItem(recipientsKey(SCOPE), "not json at all");
+    expect(loadRecipients(SCOPE)).toEqual([]);
+  });
+});
 
       // Mark r1 used
       markRecipientUsed("scope", r1.address);
@@ -226,6 +290,12 @@ describe("recipients-store", () => {
       expect(recent[1].address).toBe(ADDR_2);
       expect(recent[1].label).toBe("R2");
     });
+describe("saveRecipients", () => {
+  it("persists recipients and they can be loaded back", () => {
+    const recipients = [makeRecipient("r1")];
+    const ok = saveRecipients(SCOPE, recipients);
+    expect(ok).toBe(true);
+    expect(loadRecipients(SCOPE)).toHaveLength(1);
   });
 
   describe("CSV export & import", () => {
@@ -239,6 +309,14 @@ describe("recipients-store", () => {
         tags: ["vendor", "tier-1"],
         createdAt: "2026-01-01T00:00:00.000Z",
       };
+  it("overwrites existing recipients on a second save", () => {
+    saveRecipients(SCOPE, [makeRecipient("r1"), makeRecipient("r2")]);
+    saveRecipients(SCOPE, [makeRecipient("r3")]);
+    const loaded = loadRecipients(SCOPE);
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].id).toBe("r3");
+  });
+});
 
       const r2: Recipient = {
         id: "2",
@@ -269,6 +347,14 @@ describe("recipients-store", () => {
       expect(imported[0].tags).toEqual(["vendor", "tier-1"]);
       expect(imported[1].name).toBe("=Formula");
       expect(imported[1].address).toBe(ADDR_2);
+describe("recipientSchema", () => {
+  it("accepts a valid recipient with optional label", () => {
+    const result = recipientSchema.safeParse({
+      id: "r1",
+      name: "Alice",
+      address: "GABC",
+      label: "payroll",
+      createdAt: "2024-01-01T00:00:00Z",
     });
 
     it("rejects rows with invalid or duplicate addresses in CSV", () => {
@@ -287,14 +373,33 @@ Bob,${ADDR_2},,bob@example.com,`;
       expect(result.imported[0].name).toBe("Bob");
       expect(result.errors.length).toBeGreaterThanOrEqual(2);
     });
+    expect(result.success).toBe(true);
   });
 
   describe("useRecipients hook", () => {
     it("provides CRUD operations and reactive recentRecipients", () => {
       const { result } = renderHook(() => useRecipients("hook-scope"));
+  it("accepts a valid recipient without label", () => {
+    const result = recipientSchema.safeParse({
+      id: "r1",
+      name: "Bob",
+      address: "GABC",
+      createdAt: "2024-01-01T00:00:00Z",
+    });
+    expect(result.success).toBe(true);
+  });
 
       expect(result.current.recipients).toEqual([]);
       expect(result.current.recentRecipients).toEqual([]);
+  it("rejects when id is empty", () => {
+    const result = recipientSchema.safeParse({
+      id: "",
+      name: "Alice",
+      address: "GABC",
+      createdAt: "2024-01-01T00:00:00Z",
+    });
+    expect(result.success).toBe(false);
+  });
 
       act(() => {
         result.current.addRecipient({
@@ -321,6 +426,12 @@ Bob,${ADDR_2},,bob@example.com,`;
       });
 
       expect(result.current.recipients).toHaveLength(0);
+  it("rejects when name is missing", () => {
+    const result = recipientSchema.safeParse({
+      id: "r1",
+      address: "GABC",
+      createdAt: "2024-01-01T00:00:00Z",
     });
+    expect(result.success).toBe(false);
   });
 });

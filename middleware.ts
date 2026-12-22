@@ -3,6 +3,24 @@ import type { NextRequest } from "next/server";
 import { buildCsp } from "./lib/security-headers";
 
 /**
+ * Protected routes that require a valid session.
+ * Session-expired interstitial is excluded from auth checks.
+ */
+const PROTECTED_ROUTES = [
+  "/dashboard",
+  "/transactions",
+  "/settings",
+  "/account-summary",
+  "/recipients",
+  "/notifications",
+  "/approvals",
+  "/disputes",
+  "/reports",
+  "/payroll",
+];
+
+/**
+ * Routes that should bypass the session check entirely.
  * Every non-public route requires a session cookie.
  * Public routes, including the session-expired interstitial, bypass the check.
  */
@@ -14,6 +32,8 @@ const PUBLIC_ROUTES = [
   "/verify-email",
   "/help",
   "/offline",
+  "/pay",
+  "/_next",
   "/api",
   "/favicon.ico",
 ];

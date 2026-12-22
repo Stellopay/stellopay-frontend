@@ -49,12 +49,12 @@ describe("SettingsPageShell summary cards", () => {
   it("derives every summary card value from live state, not hardcoded copy", () => {
     render(<SettingsPageShell />);
 
-    // Defaults: profile fully seeded, 5 notification prefs on, 2FA on, 2 wallets.
+    // Defaults: profile fully seeded, 6 notification prefs on, 2FA on, 2 wallets.
     expect(
       within(summaryValue("Profile readiness")).getByText("Complete"),
     ).toBeInTheDocument();
     expect(
-      within(summaryValue("Alerts enabled")).getByText("5 active"),
+      within(summaryValue("Alerts enabled")).getByText("6 active"),
     ).toBeInTheDocument();
     expect(
       within(summaryValue("Security posture")).getByText("2-step on"),
@@ -72,21 +72,23 @@ describe("SettingsPageShell summary cards", () => {
     render(<SettingsPageShell initialSection="notifications" />);
 
     expect(
-      within(summaryValue("Alerts enabled")).getByText("5 active"),
+      within(summaryValue("Alerts enabled")).getByText("6 active"),
     ).toBeInTheDocument();
 
-    // Disable one alert in the section editor.
-    const transactionToggle = screen.getByRole("switch", {
-      name: /transaction alerts, enabled/i,
+    // Disable one alert channel in the section editor.
+    const transactionEmailCheckbox = within(
+      screen.getByTestId("notif-matrix-desktop"),
+    ).getByRole("checkbox", {
+      name: /transaction alerts, email channel/i,
     });
-    fireEvent.click(transactionToggle);
+    fireEvent.click(transactionEmailCheckbox);
 
     // The always-visible summary card reflects the change immediately.
     expect(
-      within(summaryValue("Alerts enabled")).getByText("4 active"),
+      within(summaryValue("Alerts enabled")).getByText("5 active"),
     ).toBeInTheDocument();
     expect(
-      within(summaryValue("Alerts enabled")).queryByText("5 active"),
+      within(summaryValue("Alerts enabled")).queryByText("6 active"),
     ).not.toBeInTheDocument();
   });
 
