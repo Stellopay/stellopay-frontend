@@ -2,16 +2,21 @@ import { z } from "zod";
 import { isValidStellarAddress } from "@/utils/stellarAddress";
 import { escapeCsvField } from "@/utils/csvUtils";
 import { neutralizeFormula } from "@/utils/csvParse";
+import {
+  parseAmountToStroops as parseAmountToStroopsResult,
+  STROOPS_PER_UNIT,
+  STELLAR_DECIMALS,
+} from "@/utils/amountUtils";
 
 /** Maximum rows permitted in a single batch payroll file. */
 export const MAX_BATCH_ROWS = 5000;
 
 /** Stellar stroops scale (7 decimal places). 1 XLM = 10,000,000 stroops. */
-const STROOP_SCALE = 10_000_000n;
-const MAX_DECIMAL_PLACES = 7;
+const STROOP_SCALE = STROOPS_PER_UNIT;
+const MAX_DECIMAL_PLACES = STELLAR_DECIMALS;
 
 /**
- * Validates a decimal amount string for Stellar:
+ * Validates a decimal amount string for Stellar using the shared amount parser:
  * - Must be a positive decimal number
  * - Cannot be zero or negative
  * - At most 7 decimal places
@@ -20,20 +25,12 @@ export const amountSchema = z
   .string()
   .trim()
   .refine(
-    (val) => /^\d+(\.\d+)?$/.test(val),
+    (val) => parseAmountToStroopsResult(val).ok,
     "Amount must be a valid positive number",
   )
   .refine((val) => {
-    const parts = val.split(".");
-    return parts.length < 2 || parts[1].length <= MAX_DECIMAL_PLACES;
-  }, `Amount can have at most ${MAX_DECIMAL_PLACES} decimal places`)
-  .refine((val) => {
-    try {
-      const stroops = parseAmountToStroops(val);
-      return stroops > 0n;
-    } catch {
-      return false;
-    }
+    const result = parseAmountToStroopsResult(val);
+    return result.ok && result.stroops > 0n;
   }, "Amount must be greater than zero");
 
 /**
@@ -96,21 +93,14 @@ export interface BatchValidationResult {
 
 /**
  * Converts a decimal amount string (up to 7 decimal places) to integer stroops (BigInt).
- * Prevents floating-point rounding inaccuracies.
+ * Thin throwing wrapper around the shared parser in `utils/amountUtils`.
  */
 export function parseAmountToStroops(amountStr: string): bigint {
-  const trimmed = amountStr.trim();
-  if (!trimmed || !/^\d+(\.\d+)?$/.test(trimmed)) {
-    throw new Error(`Invalid decimal amount: ${amountStr}`);
+  const result = parseAmountToStroopsResult(amountStr);
+  if (!result.ok) {
+    throw new Error(result.message);
   }
-
-  const [integerPart, fractionalPart = ""] = trimmed.split(".");
-  if (fractionalPart.length > MAX_DECIMAL_PLACES) {
-    throw new Error(`Amount exceeds max precision of ${MAX_DECIMAL_PLACES} decimal places`);
-  }
-
-  const paddedFraction = fractionalPart.padEnd(MAX_DECIMAL_PLACES, "0");
-  return BigInt(integerPart) * STROOP_SCALE + BigInt(paddedFraction);
+  return result.stroops;
 }
 
 /**
