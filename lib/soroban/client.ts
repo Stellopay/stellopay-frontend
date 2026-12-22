@@ -59,6 +59,30 @@ export interface ContractCallResult<T = unknown> {
   txHash?: string;
 }
 
+export interface SorobanEvent {
+  ledger: number;
+  pagingToken?: string;
+  topic: string[];
+  value: unknown;
+}
+
+export interface GetEventsRequest {
+  networkId: SorobanNetworkId;
+  contractId: string;
+  /** Topic filters: each entry matches one topic position (alternatives within the entry). */
+  topics?: string[][];
+  startLedger?: number;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface GetEventsResponse {
+  events: SorobanEvent[];
+  latestLedger: number;
+  oldestLedger?: number;
+  cursor?: string;
+}
+
 export interface SorobanClient {
   simulate<T = unknown>(
     request: ContractCallRequest,
@@ -66,6 +90,8 @@ export interface SorobanClient {
   invoke<T = unknown>(
     request: ContractCallRequest,
   ): Promise<ContractCallResult<T>>;
+  getEvents(request: GetEventsRequest): Promise<GetEventsResponse>;
+  getLatestLedger(networkId: SorobanNetworkId): Promise<number>;
 }
 
 export function getSorobanRpcUrl(networkId: string): string {
@@ -199,10 +225,83 @@ export function createSorobanClient(
     };
   };
 
+  const postRpc = async (
+    networkId: SorobanNetworkId,
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<unknown> => {
+    const response = await fetcher(getSorobanRpcUrl(networkId), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+
+    if (!response.ok) {
+      throw new SorobanContractError(
+        "UnknownContractError",
+        `Soroban RPC request failed with status ${response.status}.`,
+      );
+    }
+
+    const payload = (await response.json()) as {
+      result?: unknown;
+      error?: { message?: string };
+    };
+
+    if (payload.error) {
+      throw parseSorobanContractError(
+        payload.error.message ?? "Soroban RPC returned an error.",
+      );
+    }
+
+    return payload.result;
+  };
+
   return {
     simulate: <T>(request: ContractCallRequest) =>
       sendRpc<T>("simulateTransaction", request),
     invoke: <T>(request: ContractCallRequest) =>
       sendRpc<T>("sendTransaction", request),
+    getEvents: async (request: GetEventsRequest) => {
+      const result = (await postRpc(request.networkId, "getEvents", {
+        ...(request.startLedger !== undefined
+          ? { startLedger: request.startLedger }
+          : {}),
+        filters: [
+          {
+            type: "contract",
+            contractIds: [request.contractId],
+            ...(request.topics ? { topics: request.topics } : {}),
+          },
+        ],
+        pagination: {
+          limit: request.limit ?? 100,
+          ...(request.cursor ? { cursor: request.cursor } : {}),
+        },
+      })) as Partial<GetEventsResponse> | undefined;
+
+      return {
+        events: Array.isArray(result?.events) ? result.events : [],
+        latestLedger:
+          typeof result?.latestLedger === "number" ? result.latestLedger : 0,
+        oldestLedger:
+          typeof result?.oldestLedger === "number"
+            ? result.oldestLedger
+            : undefined,
+        cursor: typeof result?.cursor === "string" ? result.cursor : undefined,
+      };
+    },
+    getLatestLedger: async (networkId: SorobanNetworkId) => {
+      const result = (await postRpc(networkId, "getLatestLedger", {})) as
+        | { sequence?: unknown }
+        | undefined;
+      if (typeof result?.sequence !== "number") {
+        throw new SorobanContractError(
+          "UnknownContractError",
+          "Soroban RPC returned an invalid ledger response.",
+        );
+      }
+      return result.sequence;
+    },
   };
 }
