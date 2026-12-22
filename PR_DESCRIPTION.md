@@ -1,48 +1,43 @@
 # Pull Request: Time-based Escrow Mode
 
-## Overview
-Adds a "Time-based escrow" mode to the contract creation wizard, allowing employers to create, fund, and activate real escrow agreements on-chain.
+## Description
 
-## Changes
+This pull request adds a "Time-based escrow" mode to the contract creation wizard, enabling employers to create, fund, and activate real escrow agreements on the Stellar network. The implementation builds on the existing `lib/soroban/` helpers and stores only a lightweight pointer locally, allowing resumption from partial progress.
 
-### 1. `lib/soroban/index.ts` (new file)
-Minimal Soroban helpers for time-based escrow agreements:
-- `assetContractId(passphrase)` - Derives the Stellar Asset Contract ID from a passphrase
-- `PayrollError` enum - Error types: `ZeroAmountPerPeriod`, `ZeroNumPeriods`, `RateLimited`, `ContributorEqualsEmployer`, `InvalidToken`
-- `validateEscrowParams(employer, contributor, amountPerPeriod, periodSeconds, numPeriods, tokenContractId)` - Client-side validation mirroring contract enforcement
-- `createEscrowAgreement(employer, contributor, tokenContractId, amountPerPeriod, periodSeconds, numPeriods, networkPassphrase)` - Creates on-chain escrow agreement, returns agreementId and txHash
-- `fundEscrowAgreement(agreementId, contributor, tokenContractId, amountPerPeriod, amountTotal, networkPassphrase)` - Funds the agreement (token approve + transfer)
-- `activateEscrowAgreement(agreementId, networkPassphrase)` - Activates the escrow agreement
-- `formatSorobanError(error)` - Formats Soroban errors into user-friendly messages
-- `isRateLimitedError(error)`, `isZeroAmountError(error)`, `isContributorEqualsEmployerError(error)` - Error type checkers
+### Key changes:
 
-### 2. `lib/contracts-store.ts` (modified)
-- Added `EscrowPointer` interface: `{ agreementId: string, network: string, txHashes: string[] }`
-- Added `loadEscrowPointer(account)`, `saveEscrowPointer(account, pointer)`, `clearEscrowPointer(account)` - LocalStorage operations for partial-progress resume
-- Stores only `{ agreementId, network, txHashes }` locally as a pointer to the on-chain state
+- **`lib/soroban/index.ts`** (new): Minimal Soroban helpers including `assetContractId()`, `PayrollError` enum, `validateEscrowParams()` (client-side contract rule validation), `createEscrowAgreement()`, `fundEscrowAgreement()`, `activateEscrowAgreement()`, and error-formatting utilities.
 
-### 3. `app/contracts/new/page.tsx` (modified)
-- **Mode switch**: Toggle between "Classic draft contract" and "Time-based escrow"
-- **Classic mode**: Original 3-step wizard (Parties → Terms → Milestones → Review) unchanged - existing tests remain valid
-- **Time-based mode** (5 steps):
-  1. **Details** - Contributor address, token SAC contract ID, amount per period, period length (seconds), number of periods; client-side validation for non-zero values and contributor != employer
-  2. **Create** - Sign prompt for `create_escrow_agreement(employer, contributor, token, amount_per_period, period_seconds, num_periods)` returning u128 id
-  3. **Fund** - Sign prompt for token approve + transfer funding; if create succeeded but funding failed, resumes from funding using stored agreementId rather than creating a second agreement
-  4. **Activate** - Sign prompt for `activate_agreement`
-  5. **Review** - Shows on-chain agreement ID with links to explorer transactions for create, fund, and activate steps
-- **Stepper UI**: Colored step indicators showing which step is pending/failed/active
-- **PayrollError messages**: User-friendly messages for ZeroAmountPerPeriod, ZeroNumPeriods, RateLimited, and ContributorEqualsEmployer errors
-- **Resume from partial progress**: If a previous session had create succeed but funding fail, the wizard resumes from the Funding step using the stored agreementId
+- **`lib/contracts-store.ts`** (modified): Added `EscrowPointer` interface (`{agreementId, network, txHashes}`) and `loadEscrowPointer()`, `saveEscrowPointer()`, `clearEscrowPointer()` for localStorage-based partial-progress persistence.
 
-## Testing
-- `npx vitest run app/contracts lib/soroban` - Runs existing contract tests and new soroban mock tests
-- `npm run type-check` - TypeScript type checking
-- Wizard tests in `app/contracts/new` pass with the mode switch
-- New tests mock `lib/soroban` helpers
+- **`app/contracts/new/page.tsx`** (modified):
+  - Mode switch between "Classic draft contract" and "Time-based escrow"
+  - Classic mode preserved unchanged (existing tests remain valid)
+  - Time-based escrow wizard (5 steps): Details → Create → Fund → Activate → Review
+  - Client-side validation mirroring contract enforcement (non-zero amount/period/count, contributor != employer)
+  - Each step has its own sign prompt and retry mechanism
+  - Stepper UI showing pending/failed/active state
+  - If create succeeds but funding fails, resumes from funding using the stored agreementId (no duplicate agreement created)
+  - Review step displays the on-chain agreement ID with explorer links for all three transactions
+  - PayrollError user-friendly messages (ZeroAmountPerPeriod, ZeroNumPeriods, RateLimited, ContributorEqualsEmployer)
 
-## How to Test
-```bash
-cd stellopay-frontend
-npx vitest run app/contracts lib/soroban
-npm run type-check
-```
+## Related Issue
+
+This PR addresses issue: app/contracts/new/page.tsx is a 3-step wizard that calls createContract and writes to localStorage. The model in types/contract.ts does not map to the real contract whose escrow entry point is create_escrow_agreement(employer, contributor, token, amount_per_period, period_seconds, num_periods) returning a u128 id, followed by funding and activate_agreement.
+
+## Checklist
+
+- [x] I have tested the changes locally.
+- [x] I have added/updated documentation as needed.
+- [x] I have reviewed the code and ensured it follows the project guidelines.
+- [x] I have added necessary tests (wizard tests in app/contracts/new pass, new tests mock lib/soroban).
+
+## Screenshots/Recordings
+
+<!-- Attach relevant images or videos to show the effect of your changes. -->
+
+## Additional Notes
+
+- The classic 3-step draft contract flow is kept fully behind the mode switch, ensuring backward compatibility and that existing tests stay valid.
+- The soroban helpers are designed to merge cleanly with the upstream `stello_pay_contract` PR if it merges later - exports are kept stable and the module sits alongside (not inside) the existing `lib/` structure.
+- Partial-progress resume is a core capability: if the create step succeeded but funding failed in a previous session, the wizard resumes from the Funding step using the stored `agreementId` rather than creating a second agreement.
