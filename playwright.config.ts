@@ -34,9 +34,11 @@ export default defineConfig({
   // "list" prints one line per test so CI logs show progress; the HTML report
   // feeds the workflow's playwright-report/ artifact upload on failure.
   reporter: isCI ? [["list"], ["html", { open: "never" }]] : "list",
-  // Keep workers:1 so independent tests don't race on the single dev server.
+  // Tests get a fresh BrowserContext each. In CI run several files in
+  // parallel so the full matrix stays well under the 15-minute budget; keep
+  // local runs serial by default to avoid memory spikes on dev machines.
   fullyParallel: false,
-  workers: 1,
+  workers: isCI ? 4 : 1,
   use: {
     baseURL,
     storageState: demoSessionState,
@@ -73,20 +75,41 @@ export default defineConfig({
     },
   },
 
+  // ---------------------------------------------------------------------------
+  // Projects — default matrix excludes tagged suites
+  //
+  // `@backend` specs need a live backend (run explicitly with E2E_BACKEND=1).
+  // `@visual` currently covers the dark-mode screenshot audit whose baseline
+  // PNGs are not committed yet; it is excluded from the default pass so it
+  // cannot fail on missing baselines. Regenerate with --update-snapshots.
+  // ---------------------------------------------------------------------------
   projects: [
     {
       name: "chromium",
+      grepInvert: /@backend|@visual/,
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "firefox",
+      grepInvert: /@backend|@visual/,
       use: { ...devices["Desktop Firefox"] },
     },
     {
       name: "webkit",
+      grepInvert: /@backend|@visual/,
       // webkit — covers Safari rendering and dialog behaviour
       use: { ...devices["Desktop Safari"] },
     },
+    ...(process.env.E2E_BACKEND === "1"
+      ? [
+          {
+            name: "backend",
+            // Only @backend-tagged tests; run against a real backend.
+            grep: /@backend/,
+            use: { ...devices["Desktop Chrome"] },
+          },
+        ]
+      : []),
   ],
   webServer: {
     command: "npx next dev -p 3000 --hostname 127.0.0.1",

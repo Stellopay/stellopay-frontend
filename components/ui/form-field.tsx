@@ -87,6 +87,7 @@ export function FormFieldInput<
           <FormItem className={cn("space-y-2", className)}>
             {label && (
               <FormLabel
+                id={`${fieldId}-label`}
                 htmlFor={fieldId}
                 required={required}
                 error={!!fieldState.error}
@@ -124,12 +125,16 @@ export function FormFieldInput<
                 {description}
               </FormDescription>
             )}
-            <FormMessage />
+            <FormMessage id={errorId} />
             {success && successMessage && !fieldState.error && (
-              <FormMessage variant="success">{successMessage}</FormMessage>
+              <FormMessage id={errorId} variant="success">
+                {successMessage}
+              </FormMessage>
             )}
             {warning && warningMessage && !fieldState.error && (
-              <FormMessage variant="warning">{warningMessage}</FormMessage>
+              <FormMessage id={errorId} variant="warning">
+                {warningMessage}
+              </FormMessage>
             )}
           </FormItem>
         );
@@ -180,6 +185,7 @@ export function FormFieldTextarea<
           <FormItem className={cn("space-y-2", className)}>
             {label && (
               <FormLabel
+                id={`${fieldId}-label`}
                 htmlFor={fieldId}
                 required={required}
                 error={!!fieldState.error}
@@ -205,7 +211,9 @@ export function FormFieldTextarea<
                   fieldState.error ||
                   successMessage ||
                   warningMessage
-                    ? [description, errorId].filter(Boolean).join(" ")
+                    ? [description ? descriptionId : undefined, errorId]
+                        .filter(Boolean)
+                        .join(" ")
                     : undefined
                 }
                 {...field}
@@ -216,12 +224,16 @@ export function FormFieldTextarea<
                 {description}
               </FormDescription>
             )}
-            <FormMessage />
+            <FormMessage id={errorId} />
             {success && successMessage && !fieldState.error && (
-              <FormMessage variant="success">{successMessage}</FormMessage>
+              <FormMessage id={errorId} variant="success">
+                {successMessage}
+              </FormMessage>
             )}
             {warning && warningMessage && !fieldState.error && (
-              <FormMessage variant="warning">{warningMessage}</FormMessage>
+              <FormMessage id={errorId} variant="warning">
+                {warningMessage}
+              </FormMessage>
             )}
           </FormItem>
         );
@@ -289,6 +301,7 @@ export function FormFieldCheckbox<
               <div className="grid gap-1.5 leading-none">
                 {label && (
                   <FormLabel
+                    id={`${fieldId}-label`}
                     htmlFor={fieldId}
                     required={required}
                     error={!!fieldState.error}
@@ -307,12 +320,16 @@ export function FormFieldCheckbox<
                 )}
               </div>
             </div>
-            <FormMessage />
+            <FormMessage id={errorId} />
             {success && successMessage && !fieldState.error && (
-              <FormMessage variant="success">{successMessage}</FormMessage>
+              <FormMessage id={errorId} variant="success">
+                {successMessage}
+              </FormMessage>
             )}
             {warning && warningMessage && !fieldState.error && (
-              <FormMessage variant="warning">{warningMessage}</FormMessage>
+              <FormMessage id={errorId} variant="warning">
+                {warningMessage}
+              </FormMessage>
             )}
           </FormItem>
         );
@@ -361,6 +378,7 @@ export function FormFieldPassword<
           <FormItem className={cn("space-y-2", className)}>
             {label && (
               <FormLabel
+                id={`${fieldId}-label`}
                 htmlFor={fieldId}
                 required={required}
                 error={!!fieldState.error}
@@ -371,8 +389,8 @@ export function FormFieldPassword<
                 {label}
               </FormLabel>
             )}
-            <FormControl>
-              <div className="relative">
+            <div className="relative">
+              <FormControl>
                 <Input
                   id={fieldId}
                   type={showPassword ? "text" : "password"}
@@ -406,32 +424,37 @@ export function FormFieldPassword<
                     }
                   }}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  disabled={disabled}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </FormControl>
+              </FormControl>
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                disabled={disabled}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
+              </button>
+            </div>
             {description && (
               <FormDescription id={descriptionId}>
                 {description}
               </FormDescription>
             )}
-            <FormMessage />
+            <FormMessage id={errorId} />
             {success && successMessage && !fieldState.error && (
-              <FormMessage variant="success">{successMessage}</FormMessage>
+              <FormMessage id={errorId} variant="success">
+                {successMessage}
+              </FormMessage>
             )}
             {warning && warningMessage && !fieldState.error && (
-              <FormMessage variant="warning">{warningMessage}</FormMessage>
+              <FormMessage id={errorId} variant="warning">
+                {warningMessage}
+              </FormMessage>
             )}
           </FormItem>
         );
