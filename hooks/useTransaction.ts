@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { getTransactionById } from "@/lib/api";
+import { useOptionalWallet } from "@/context/wallet-context";
 import type { Transaction } from "@/types/transaction";
 
 interface UseTransactionResult {
@@ -14,6 +15,8 @@ interface UseTransactionResult {
 
 /** Load one transaction and cancel stale requests when the id changes. */
 export function useTransaction(id: string): UseTransactionResult {
+  const wallet = useOptionalWallet();
+  const network = wallet?.network;
   const [data, setData] = useState<Transaction | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
@@ -28,7 +31,11 @@ export function useTransaction(id: string): UseTransactionResult {
     setIsLoading(true);
     setError(null);
 
-    getTransactionById(id, controller.signal)
+    const request = network
+      ? getTransactionById(id, controller.signal, network)
+      : getTransactionById(id, controller.signal);
+
+    request
       .then((transaction) => {
         if (controller.signal.aborted) return;
         setData(transaction);
@@ -51,7 +58,7 @@ export function useTransaction(id: string): UseTransactionResult {
       });
 
     return () => controller.abort();
-  }, [id, requestNumber]);
+  }, [id, requestNumber, network]);
 
   return { data, isLoading, error, refetch };
 }

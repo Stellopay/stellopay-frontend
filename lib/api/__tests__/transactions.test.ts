@@ -18,10 +18,18 @@ import {
   HorizonAccountNotFoundError,
   type HorizonAccount,
 } from "@/lib/stellar/horizon";
+import { getMonthlyOutgoingSummary } from "@/lib/stellar/history";
+import page1 from "@/lib/stellar/__fixtures__/horizon-payments-page-1.json";
+import page2 from "@/lib/stellar/__fixtures__/horizon-payments-page-2.json";
 
 vi.mock("@/lib/stellar/horizon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/stellar/horizon")>()),
   getAccount: vi.fn(),
+}));
+
+vi.mock("@/lib/stellar/history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/stellar/history")>()),
+  getMonthlyOutgoingSummary: vi.fn(),
 }));
 
 beforeAll(() => {
@@ -458,6 +466,44 @@ const horizonAccount: HorizonAccount = {
 describe("getAccountSummary", () => {
   beforeEach(() => {
     vi.mocked(getAccount).mockReset();
+    vi.mocked(getMonthlyOutgoingSummary).mockReset();
+    vi.mocked(getMonthlyOutgoingSummary).mockResolvedValue({
+      amount: 0,
+      count: 0,
+      truncated: false,
+    });
+  });
+
+  it("fills paidThisMonth and paidThisMonthCount from Horizon outgoing payments", async () => {
+    vi.mocked(getAccount).mockResolvedValueOnce(horizonAccount);
+    vi.mocked(getMonthlyOutgoingSummary).mockResolvedValueOnce({
+      amount: 32.75,
+      count: 3,
+      truncated: false,
+    });
+
+    const summary = await getAccountSummary({
+      address: "GABC",
+      network: testnet,
+    });
+
+    expect(summary.paidThisMonth).toBe("$ 32.75");
+    expect(summary.paidThisMonthCount).toBe(3);
+  });
+
+  it("keeps balances when the supplementary history request fails", async () => {
+    vi.mocked(getAccount).mockResolvedValueOnce(horizonAccount);
+    vi.mocked(getMonthlyOutgoingSummary).mockRejectedValueOnce(
+      new Error("history down"),
+    );
+
+    const summary = await getAccountSummary({
+      address: "GABC",
+      network: testnet,
+    });
+    expect(summary.source).toBe("horizon");
+    expect(summary.paidThisMonth).toBe("$ 0");
+    expect(summary.paidThisMonthCount).toBe(0);
   });
 
   it("returns summary with required fields", async () => {
@@ -560,6 +606,169 @@ describe("getAccountSummary", () => {
       throw new Error("expected parseAccountSummary to reject");
     } catch (error) {
       expect(error).toBeInstanceOf(ApiResponseValidationError);
+    }
+  });
+});
+
+describe("Horizon transaction history", () => {
+  const ACCOUNT = "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
+  const allRecords = [
+    ...page1._embedded.records,
+    ...page2._embedded.records,
+  ];
+
+  function json(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+
+  function installFetch() {
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.includes("/transactions/")) {
+        const hash = url.pathname.split("/").pop()!;
+        if (hash === "f".repeat(64)) return json({}, 404);
+        return json({
+          id: hash,
+          hash,
+          successful: true,
+          created_at: "2026-12-15T12:00:00Z",
+          source_account: ACCOUNT,
+          fee_charged: "100",
+          memo_type: "text",
+          memo: "Invoice 1407",
+        });
+      }
+      const cursor = url.searchParams.get("cursor");
+      const limit = Number(url.searchParams.get("limit") ?? "20");
+      const start = cursor
+        ? allRecords.findIndex((record) => record.paging_token === cursor) + 1
+        : 0;
+      const records = start >= 0 ? allRecords.slice(start, start + limit) : [];
+      return json({ _links: {}, _embedded: { records } });
+    });
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.stubEnv("NODE_ENV", "test");
+  });
+
+  it("pages through fixture pages with no duplicates or gaps and a null total", async () => {
+    installFetch();
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    const pages: Array<{ nextCursor: string | null; hasMore: boolean; total: number | null }> = [];
+
+    do {
+      const page = await getTransactionsCursor({
+        address: ACCOUNT,
+        network: testnet,
+        pageSize: 4,
+        cursor,
+      });
+      pages.push({
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+        total: page.total,
+      });
+      seen.push(...page.data.map((tx) => tx.id));
+      cursor = page.nextCursor;
+    } while (cursor !== null);
+
+    expect(seen).toEqual(["1001", "1002", "1003", "1004", "1005", "1006"]);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(pages).toEqual([
+      { nextCursor: "1004", hasMore: true, total: null },
+      { nextCursor: null, hasMore: false, total: null },
+    ]);
+  });
+
+  it("filters the fetched Horizon window client-side", async () => {
+    installFetch();
+    const page = await getTransactionsCursor({
+      address: ACCOUNT,
+      network: testnet,
+      pageSize: 2,
+      filters: { searchQuery: "USDC" },
+    });
+
+    expect(page.total).toBeNull();
+    expect(page.data.length).toBeGreaterThan(0);
+    page.data.forEach((tx) => expect(tx.token).toBe("USDC"));
+  });
+
+  it("stops walking once records are older than fromDate", async () => {
+    const fetchMock = installFetch();
+    const page = await getTransactionsCursor({
+      address: ACCOUNT,
+      network: testnet,
+      pageSize: 10,
+      filters: { fromDate: "2026-12-10" },
+    });
+
+    expect(page.data.map((tx) => tx.id)).toEqual(["1001", "1002", "1003"]);
+    expect(page.hasMore).toBe(false);
+    expect(page.nextCursor).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("serves offset list pages from a bounded Horizon window", async () => {
+    installFetch();
+    const result = await getTransactions({
+      address: ACCOUNT,
+      network: testnet,
+      page: 1,
+      pageSize: 2,
+      filters: {
+        fromDate: "2026-12-01",
+        toDate: "2026-12-31",
+        selectedFilter: "All Transactions",
+      },
+    });
+
+    expect(result.data).toHaveLength(2);
+    expect(result.data[0].id).toBe("1001");
+    expect(result.total).toBeNull();
+  });
+
+  it("resolves a transaction hash from Horizon and maps 404 to TransactionNotFoundError", async () => {
+    installFetch();
+    const hash = "a".repeat(64);
+    const transaction = await getTransactionById(hash, undefined, testnet);
+    expect(transaction).toMatchObject({
+      id: hash,
+      type: "Transaction",
+      hash,
+      memo: "Invoice 1407",
+      fee: "0.00001 XLM",
+      status: "Completed",
+    });
+
+    await expect(
+      getTransactionById("f".repeat(64), undefined, testnet),
+    ).rejects.toBeInstanceOf(TransactionNotFoundError);
+  });
+
+  it("falls back to mock data when NEXT_PUBLIC_TRANSACTIONS_MOCK=true", async () => {
+    vi.stubEnv("NEXT_PUBLIC_TRANSACTIONS_MOCK", "true");
+    const fetchMock = installFetch();
+    try {
+      const page = await getTransactionsCursor({
+        address: ACCOUNT,
+        network: testnet,
+        pageSize: 100,
+      });
+      expect(page.total).toBe(allTransactions.length);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.stubEnv("NODE_ENV", "test");
     }
   });
 });

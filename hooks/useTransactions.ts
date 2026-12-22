@@ -7,14 +7,19 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { getTransactions, PaginatedTransactions } from "@/lib/api";
+import { useOptionalWallet } from "@/context/wallet-context";
 
 import type { TransactionFilters } from "@/types/transaction";
+import type { Network } from "@/types/wallet";
 
 interface UseTransactionsOptions {
   filters?: Partial<TransactionFilters>;
 
   page?: number;
   pageSize?: number;
+  /** Optional overrides; otherwise read from the connected wallet when available. */
+  address?: string | null;
+  network?: Network;
 }
 
 interface UseTransactionsResult {
@@ -94,7 +99,16 @@ interface UseTransactionsResult {
 export function useTransactions(
   options: UseTransactionsOptions = {},
 ): UseTransactionsResult {
-  const { filters, page = 1, pageSize = 6 } = options;
+  const {
+    filters,
+    page = 1,
+    pageSize = 6,
+    address: addressOverride,
+    network: networkOverride,
+  } = options;
+  const wallet = useOptionalWallet();
+  const address = addressOverride ?? wallet?.address ?? null;
+  const network = networkOverride ?? wallet?.network;
 
   const [data, setData] = useState<PaginatedTransactions | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -120,7 +134,13 @@ export function useTransactions(
 
     setError(null);
 
-    getTransactions({ filters, page, pageSize }, controller.signal)
+    const walletParams =
+      address && network ? { address, network } : {};
+
+    getTransactions(
+      { filters, page, pageSize, ...walletParams },
+      controller.signal,
+    )
       .then((result) => {
         if (controller.signal.aborted) return;
         if (requestId !== latestRequestId) return;
@@ -163,8 +183,11 @@ export function useTransactions(
     filters?.minAmount,
     filters?.maxAmount,
     filters?.sortConfigs,
+    filters?.tagFilter,
     page,
     pageSize,
+    address,
+    network?.id,
     tick,
   ]);
 
