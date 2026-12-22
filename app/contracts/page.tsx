@@ -13,6 +13,7 @@ import type { Contract, ContractAction, ContractStatus } from "@/types/contract"
 import { formatMinorUnits } from "@/utils/moneyUtils";
 import { cn } from "@/utils/commonUtils";
 import { ContractActionDialog } from "./components/contract-action-dialog";
+import { useContractWriteGuard } from "@/hooks/useContractWriteGuard";
 
 const STATUS_FILTERS: Array<"all" | ContractStatus> = [
   "all",
@@ -43,6 +44,7 @@ function formatDate(value: string): string {
 
 export default function ContractsPage() {
   const { address, network } = useWallet();
+  const writeGuard = useContractWriteGuard();
   const account = createAccountScope(network.id, address);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [statusFilter, setStatusFilter] = useState<"all" | ContractStatus>(
@@ -78,6 +80,10 @@ export default function ContractsPage() {
   );
 
   const handleAction = (contract: Contract, action: ContractAction) => {
+    if (writeGuard.disabled) {
+      toast.error(writeGuard.reason ?? "Contract writes are disabled.");
+      return;
+    }
     try {
       transitionContract(account, contract.id, action);
       refresh();
@@ -100,12 +106,19 @@ export default function ContractsPage() {
             Create escrow contracts, track milestones and manage their status.
           </p>
         </div>
-        <Button asChild>
-          <Link href="/contracts/new">
+        {writeGuard.disabled ? (
+          <Button disabled title={writeGuard.reason ?? undefined}>
             <Plus aria-hidden />
             New contract
-          </Link>
-        </Button>
+          </Button>
+        ) : (
+          <Button asChild>
+            <Link href="/contracts/new">
+              <Plus aria-hidden />
+              New contract
+            </Link>
+          </Button>
+        )}
       </div>
 
       <div
@@ -144,9 +157,19 @@ export default function ContractsPage() {
               : "Try a different status filter."}
           </p>
           {contracts.length === 0 && (
-            <Button asChild className="mt-6">
-              <Link href="/contracts/new">Create contract</Link>
-            </Button>
+            writeGuard.disabled ? (
+              <Button
+                disabled
+                title={writeGuard.reason ?? undefined}
+                className="mt-6"
+              >
+                Create contract
+              </Button>
+            ) : (
+              <Button asChild className="mt-6">
+                <Link href="/contracts/new">Create contract</Link>
+              </Button>
+            )
           )}
         </div>
       ) : (
@@ -226,6 +249,8 @@ export default function ContractsPage() {
                           contract={contract}
                           action={action}
                           onConfirm={() => handleAction(contract, action)}
+                          disabled={writeGuard.disabled}
+                          disabledReason={writeGuard.reason ?? undefined}
                         />
                       ))}
                       {getContractActions(contract.status).length === 0 && (

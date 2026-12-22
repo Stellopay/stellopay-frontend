@@ -62,12 +62,16 @@ interface ContractActionDialogProps {
   contract: Contract;
   action: ContractAction;
   onConfirm: () => void;
+  disabled?: boolean;
+  disabledReason?: string;
 }
 
 export function ContractActionDialog({
   contract,
   action,
   onConfirm,
+  disabled = false,
+  disabledReason,
 }: ContractActionDialogProps) {
   const [open, setOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
@@ -92,7 +96,12 @@ export function ContractActionDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button variant={copy.destructive ? "destructive" : "outline"} size="sm">
+        <Button
+          variant={copy.destructive ? "destructive" : "outline"}
+          size="sm"
+          disabled={disabled}
+          title={disabledReason}
+        >
           {copy.trigger}
         </Button>
       </DialogTrigger>
@@ -108,6 +117,7 @@ export function ContractActionDialog({
               <DialogTitle>{copy.title}</DialogTitle>
               <DialogDescription className="text-zinc-600 dark:text-zinc-400">
                 {copy.description}
+                {disabledReason ? ` ${disabledReason}` : ""}
               </DialogDescription>
             </div>
           </div>
@@ -138,8 +148,9 @@ export function ContractActionDialog({
           </Button>
           <Button
             variant={copy.destructive ? "destructive" : "default"}
-            disabled={!isConfirmed}
+            disabled={!isConfirmed || disabled}
             onClick={handleConfirm}
+            title={disabledReason}
           >
             {copy.confirm}
           </Button>
