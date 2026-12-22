@@ -67,6 +67,33 @@ describe("lib/audit-log.ts", () => {
       expect(ids).not.toContain("audit_old_499");
     });
 
+    it("defaults legacy stored events without a source field to local", () => {
+      safeStorage.setItem(
+        AUDIT_LOG_STORAGE_KEY,
+        JSON.stringify([
+          {
+            id: "legacy_1",
+            timestamp: "2026-11-24T12:00:00.000Z",
+            type: "wallet_connected",
+            summary: "Connected wallet",
+          },
+        ]),
+      );
+
+      const events = readAuditEvents();
+      expect(events).toHaveLength(1);
+      expect(events[0].source).toBe("local");
+    });
+
+    it("tags newly recorded events with source local by default", () => {
+      const event = recordAuditEvent({
+        type: "two_factor_enabled",
+        summary: "Enabled 2FA",
+      });
+      expect(event?.source).toBe("local");
+      expect(readAuditEvents()[0].source).toBe("local");
+    });
+
     it("handles corrupt JSON in safeStorage gracefully without crashing", () => {
       safeStorage.setItem(AUDIT_LOG_STORAGE_KEY, "{ invalid json corrupt content");
 
@@ -216,10 +243,70 @@ describe("lib/audit-log.ts", () => {
       ];
 
       const csv = exportAuditEventsCsv(events);
-      expect(csv).toContain("Event ID,Timestamp (UTC),Event Type,Severity,Summary,Details");
+      expect(csv).toContain(
+        '"Event ID","Timestamp (UTC)","Event Type","Severity","Summary","Details","Source","Agreement ID"',
+      );
       expect(csv).toContain('"audit_1"');
       expect(csv).toContain('"two_factor_enabled"');
       expect(csv).toContain('"Enabled 2FA"');
+    });
+
+    it("includes source and agreement id for on-chain events", () => {
+      const events: AuditEvent[] = [
+        {
+          id: "chain-7",
+          timestamp: "2026-11-24T12:00:00.000Z",
+          type: "agreement_created",
+          summary: "Agreement #42 created",
+          severity: "info",
+          source: "chain",
+          agreementId: "42",
+          details: { agreementId: "42", actor: "GA4GYK...ABH4GJ" },
+        },
+      ];
+
+      const csv = exportAuditEventsCsv(events);
+      const row = csv.split("\r\n")[1];
+      expect(row).toContain('"chain"');
+      expect(row).toContain('"42"');
+      expect(row).toContain('"chain-7"');
+    });
+
+    it("neutralizes formula injection in source, agreement id and summary cells", () => {
+      const events: AuditEvent[] = [
+        {
+          id: "chain-8",
+          timestamp: "2026-11-24T12:00:00.000Z",
+          type: "agreement_created",
+          summary: "=HYPERLINK(\"https://evil.example\")",
+          source: "chain",
+          agreementId: "=SUM(A1:A2)",
+          details: { agreementId: "+cmd|' /C calc'!A0" },
+        },
+      ];
+
+      const csv = exportAuditEventsCsv(events);
+      const row = csv.split("\r\n")[1];
+      expect(row).toContain("\"'=HYPERLINK(\"\"https://evil.example\"\")\"");
+      expect(row).toContain("\"'=SUM(A1:A2)\"");
+      expect(row).not.toContain(',"=SUM(A1:A2)"');
+    });
+
+    it("falls back to agreementId from details when top-level agreementId is absent", () => {
+      const events: AuditEvent[] = [
+        {
+          id: "chain-9",
+          timestamp: "2026-11-24T12:00:00.000Z",
+          type: "agreement_activated",
+          summary: "Agreement #77 activated",
+          source: "chain",
+          details: { agreementId: "77" },
+        },
+      ];
+
+      const csv = exportAuditEventsCsv(events);
+      const row = csv.split("\r\n")[1];
+      expect(row).toContain('"77"');
     });
   });
 });

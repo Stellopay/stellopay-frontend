@@ -85,6 +85,8 @@ describe("API response validation", () => {
     ["a missing subentry count", { ...horizonAccount, subentry_count: undefined }],
   ])("rejects Horizon payloads with %s", (_label, payload) => {
     expect(() => parseHorizonAccount(payload)).toThrow(ApiResponseValidationError);
+  });
+
   it("validates optional transaction detail fields", () => {
     const details = {
       ...transaction,

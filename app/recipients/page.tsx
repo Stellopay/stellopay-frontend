@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
   Plus,
   Download,
@@ -14,6 +14,7 @@ import {
   Tag as TagIcon,
   Mail,
   FileText,
+  RefreshCw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +37,25 @@ import {
 import { truncateStellarAddress, isValidStellarAddress } from "@/utils/stellarAddress";
 import { copyToClipboard } from "@/utils/clipboardUtils";
 import { downloadCsvContent } from "@/utils/csvUtils";
+import { useWallet } from "@/context/wallet-context";
+import type { Network } from "@/types/wallet";
+import {
+  checkRecipientAccount,
+  type RecipientAccountStatus,
+} from "@/lib/stellar/recipient-check";
+
+const FALLBACK_NETWORK: Network = {
+  id: "testnet",
+  name: "Testnet",
+  passphrase: "Test SDF Network ; September 2015",
+  isTestnet: true,
+};
+
+interface RecipientOnChainState {
+  loading: boolean;
+  status?: RecipientAccountStatus;
+  error?: string;
+}
 
 export default function RecipientsPage() {
   const {
@@ -45,6 +65,67 @@ export default function RecipientsPage() {
     deleteRecipient,
     importRecipientsFromCsv,
   } = useRecipients();
+
+  let activeNetwork: Network = FALLBACK_NETWORK;
+  try {
+    const wallet = useWallet();
+    if (wallet?.network) {
+      activeNetwork = wallet.network;
+    }
+  } catch {
+    activeNetwork = FALLBACK_NETWORK;
+  }
+
+  const [onChainStates, setOnChainStates] = useState<
+    Record<string, RecipientOnChainState>
+  >({});
+
+  const runCheck = useCallback(
+    async (address: string, forceRefresh = false, signal?: AbortSignal) => {
+      const key = address.trim().toUpperCase();
+      setOnChainStates((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], loading: true, error: undefined },
+      }));
+
+      try {
+        const status = await checkRecipientAccount(address, activeNetwork, {
+          forceRefresh,
+          signal,
+        });
+        if (signal?.aborted) return;
+        setOnChainStates((prev) => ({
+          ...prev,
+          [key]: { loading: false, status },
+        }));
+      } catch (err) {
+        if (signal?.aborted) return;
+        setOnChainStates((prev) => ({
+          ...prev,
+          [key]: {
+            ...prev[key],
+            loading: false,
+            error: err instanceof Error ? err.message : "Check failed",
+          },
+        }));
+      }
+    },
+    [activeNetwork],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    for (const recipient of recipients) {
+      const key = recipient.address.trim().toUpperCase();
+      if (!onChainStates[key]) {
+        void runCheck(recipient.address, false, controller.signal);
+      }
+    }
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recipients, activeNetwork.id]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [copiedAddress, setCopiedAddress] = useState<string | null>(null);
@@ -362,6 +443,9 @@ export default function RecipientsPage() {
                       Stellar Address
                     </th>
                     <th scope="col" className="px-6 py-3.5">
+                      On-Chain Status
+                    </th>
+                    <th scope="col" className="px-6 py-3.5">
                       Details
                     </th>
                     <th scope="col" className="px-6 py-3.5">
@@ -375,6 +459,9 @@ export default function RecipientsPage() {
                 <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                   {filteredRecipients.map((recipient) => {
                     const isCopied = copiedAddress === recipient.address;
+                    const addrKey = recipient.address.trim().toUpperCase();
+                    const checkState = onChainStates[addrKey];
+                    const onChain = checkState?.status;
                     return (
                       <tr
                         key={recipient.id}
@@ -407,6 +494,74 @@ export default function RecipientsPage() {
                                 <Copy className="h-4 w-4" />
                               )}
                             </button>
+                          </div>
+                        </td>
+
+                        {/* On-Chain Status */}
+                        <td className="px-6 py-4">
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {checkState?.loading && !onChain && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                                  Checking...
+                                </span>
+                              )}
+                              {onChain && (
+                                <>
+                                  <span
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                                      onChain.exists
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+                                        : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                                    }`}
+                                  >
+                                    {onChain.exists ? "Funded" : "Not funded"}
+                                  </span>
+                                  {onChain.memoRequired && (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800">
+                                      Memo required
+                                    </span>
+                                  )}
+                                  {onChain.trusts.map((asset) => (
+                                    <span
+                                      key={asset}
+                                      className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800"
+                                    >
+                                      Trusts {asset}
+                                    </span>
+                                  ))}
+                                </>
+                              )}
+                              {!checkState?.loading && !onChain && checkState?.error && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                                  Check unavailable
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                              {onChain?.checkedAt && (
+                                <span>
+                                  Checked{" "}
+                                  {new Date(onChain.checkedAt).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    second: "2-digit",
+                                  })}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void runCheck(recipient.address, true)}
+                                disabled={checkState?.loading}
+                                aria-label={`Re-check ${recipient.name}`}
+                                className="inline-flex items-center gap-1 text-primary hover:underline disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`h-3 w-3 ${checkState?.loading ? "animate-spin" : ""}`}
+                                />
+                                Re-check
+                              </button>
+                            </div>
                           </div>
                         </td>
 

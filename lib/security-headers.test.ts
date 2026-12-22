@@ -19,7 +19,12 @@ describe("security-headers", () => {
         "default-src 'self'; style-src 'self' 'unsafe-inline'; " +
         "img-src 'self' data: blob:; font-src 'self'; " +
         "connect-src 'self' https://stellar.org https://horizon.stellar.org " +
-        "https://soroban.stellar.org https://horizon-testnet.stellar.org " +
+        "https://horizon-testnet.stellar.org https://horizon-futurenet.stellar.org " +
+        "https://soroban.stellar.org https://soroban-testnet.stellar.org " +
+        "https://rpc-futurenet.stellar.org; " +
+        "connect-src 'self' https://stellar.org https://horizon.stellar.org " +
+        "https://soroban.stellar.org https://soroban-testnet.stellar.org " +
+        "https://rpc-futurenet.stellar.org https://horizon-testnet.stellar.org " +
         "https://horizon-futurenet.stellar.org; frame-ancestors 'none'; " +
         "base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
     );
@@ -59,19 +64,22 @@ describe("security-headers", () => {
     ]) {
       expect(connectSrc).toContain(host);
     }
-    expect(CONTENT_SECURITY_POLICY).toContain("connect-src");
+    expect(buildCsp("request-nonce", false)).toContain("connect-src");
   });
 
   it("rejects unsafe inline scripts and eval in script-src", () => {
     const scriptSrc = CSP_DIRECTIVES.find((d) => d.startsWith("script-src"));
-    expect(scriptSrc).toBe("script-src 'self'");
+    expect(scriptSrc).toBe("script-src 'nonce-request-nonce' 'strict-dynamic'");
+  });
+
+  it("rejects unsafe inline scripts and eval in script-src", () => {
+    const scriptSrc = buildCsp("request-nonce", false).split("; ")[0];
+    expect(scriptSrc).toContain("script-src");
     // Explicitly assert no unsafe-inline / unsafe-eval in the script directive.
     expect(scriptSrc).not.toContain("'unsafe-inline'");
     expect(scriptSrc).not.toContain("'unsafe-eval'");
   });
 
-  it("still permits inline styles required by Next/Tailwind in style-src only", () => {
-    const styleSrc = CSP_DIRECTIVES.find((d) => d.startsWith("style-src"));
   it("allows inline styles only in style-src", () => {
     const styleSrc = CSP_DIRECTIVES.find((directive) =>
       directive.startsWith("style-src"),

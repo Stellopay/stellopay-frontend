@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../e2e/fixtures/test";
 
 const screenshotDirectory = path.join(process.cwd(), "design", "screenshots");
 
@@ -23,19 +23,17 @@ test("desktop settings navigation and destructive confirmation stay clear", asyn
   await expect(page.getByText("Notification priorities")).toBeVisible();
 
   await page.getByRole("tab", { name: /wallets/i }).click();
-  await expect(page.getByRole("tabpanel", { name: /wallets/i })).toContainText(
-    "Connected wallets",
-  );
+  await expect(page.getByText("Connected Wallets")).toBeVisible();
 
-  await page.getByRole("tab", { name: /account/i }).click();
-  await page.getByRole("button", { name: "Deactivate account" }).click();
+  await page.getByRole("tab", { name: /security/i }).click();
+  await page.getByRole("button", { name: "Sign out all sessions" }).click();
 
   const confirmButton = page.getByRole("button", {
-    name: "Confirm deactivation",
+    name: "Force sign-out",
   });
 
   await expect(confirmButton).toBeDisabled();
-  await page.getByLabel('Type "DEACTIVATE" to confirm').fill("DEACTIVATE");
+  await page.getByLabel('Type "LOGOUT" to continue').fill("LOGOUT");
   await expect(confirmButton).toBeEnabled();
 
   await page.screenshot({
@@ -47,17 +45,17 @@ test("desktop settings navigation and destructive confirmation stay clear", asyn
 test("destructive confirmation dialog is labeled and focus-managed", async ({
   page,
 }) => {
-  await page.goto("/settings/preferences?section=account");
+  await page.goto("/settings/preferences?section=security");
 
-  const trigger = page.getByRole("button", { name: "Deactivate account" });
+  const trigger = page.getByRole("button", { name: "Sign out all sessions" });
   await trigger.click();
 
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
 
-  const input = page.getByLabel('Type "DEACTIVATE" to confirm');
+  const input = page.getByLabel('Type "LOGOUT" to continue');
   const confirmButton = page.getByRole("button", {
-    name: "Confirm deactivation",
+    name: "Force sign-out",
   });
 
   // Auto-focus: the field the user must fill is focused on open.
@@ -83,17 +81,17 @@ test("destructive confirmation dialog is labeled and focus-managed", async ({
   );
 
   // Trailing-space token -> still rejected, with a whitespace-specific hint.
-  await input.fill("DEACTIVATE ");
+  await input.fill("LOGOUT ");
   await expect(confirmButton).toBeDisabled();
   await expect(dialog.getByRole("alert")).toContainText("extra spaces");
 
   // Wrong casing -> rejected, with a capitalization hint (case-sensitive match).
-  await input.fill("deactivate");
+  await input.fill("logout");
   await expect(confirmButton).toBeDisabled();
   await expect(dialog.getByRole("alert")).toContainText("capitalization");
 
   // Exact token -> valid: error clears and confirm is enabled.
-  await input.fill("DEACTIVATE");
+  await input.fill("LOGOUT");
   await expect(input).toHaveAttribute("aria-invalid", "false");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(confirmButton).toBeEnabled();
@@ -104,59 +102,50 @@ test("destructive confirmation dialog is labeled and focus-managed", async ({
   await expect(trigger).toBeFocused();
 });
 
-// A valid Ed25519 public key (G...) with a correct CRC16 checksum, and a real
-// secret seed (S...) that must be rejected. See utils/stellarAddress.test.ts.
-const VALID_G_ADDRESS =
-  "GAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB7JZX";
-const SECRET_SEED = "SAAACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB6NKI";
-
-test("add-wallet validates Stellar address format before storing", async ({
+test("wallets tab edits nicknames and confirms wallet removal", async ({
   page,
 }) => {
   ensureScreenshotDirectory();
 
   await page.goto("/settings/preferences?section=wallets");
 
-  const addressInput = page.locator('input[name="address"]');
-  const addButton = page.getByRole("button", { name: "Add wallet" });
-  const formError = page.locator('p[data-slot="form-message"]');
-  await expect(addressInput).toBeVisible();
-
-  // Malformed input is rejected with an inline error and nothing is stored.
-  // The first interaction is retried so it cannot race React hydration under
-  // `next dev` (a click before hydration would otherwise be a no-op).
-  await expect(async () => {
-    await addressInput.fill("not-a-valid-address");
-    await addButton.click();
-    await expect(formError).toContainText(/valid Stellar address/i);
-  }).toPass({ timeout: 30_000 });
-  await expect(page.getByTestId("added-wallet")).toHaveCount(0);
-
-  // Secret seeds (S...) are rejected so a private key is never stored.
-  await addressInput.fill(SECRET_SEED);
-  await addButton.click();
-  await expect(formError).toContainText(/valid Stellar address/i);
-  await expect(page.getByTestId("added-wallet")).toHaveCount(0);
-
-  // A valid public key is accepted and shown truncated with a copy affordance.
-  await addressInput.fill(VALID_G_ADDRESS);
-  await addButton.click();
-  const addedWallet = page.getByTestId("added-wallet");
-  await expect(addedWallet).toHaveCount(1);
-  await expect(addedWallet).toContainText("GAAACA");
-  await expect(addedWallet).toContainText("7JZX");
   await expect(
-    page.getByRole("button", { name: "Copy wallet address" }),
+    page.getByRole("heading", { name: "Connected Wallets" }),
+  ).toBeVisible();
+  await expect(page.getByText("Primary Treasury")).toBeVisible();
+  await expect(page.getByText("GAYO...3X92")).toBeVisible();
+
+  // Edit a nickname and save it.
+  await page
+    .getByRole("button", { name: "Edit nickname for Primary Treasury" })
+    .click();
+  const nicknameInput = page.getByLabel("Nickname for wallet GAYO...3X92");
+  await expect(nicknameInput).toHaveValue("Primary Treasury");
+  await nicknameInput.fill("Treasury Ops");
+  await page.getByRole("button", { name: "Save nickname" }).click();
+  await expect(
+    page.getByRole("button", { name: "Edit nickname for Treasury Ops" }),
   ).toBeVisible();
 
-  // Duplicates are rejected; the list stays at a single entry.
-  await addressInput.fill(VALID_G_ADDRESS);
-  await addButton.click();
-  await expect(formError).toContainText(/already been added/i);
-  await expect(page.getByTestId("added-wallet")).toHaveCount(1);
+  // Removing asks for confirmation; cancel keeps the wallet, confirming removes it.
+  await page.getByRole("button", { name: /Remove Treasury Ops/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "Remove Connected Wallet" }),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Treasury Ops")).toBeVisible();
+
+  await page.getByRole("button", { name: /Remove Treasury Ops/ }).click();
+  await page.getByRole("button", { name: "Remove Wallet" }).click();
+  await expect(page.getByText("Treasury Ops")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Edit nickname for Secondary Operations" }),
+  ).toBeVisible();
 
   await page.screenshot({
-    path: path.join(screenshotDirectory, "settings-add-wallet.png"),
+    path: path.join(screenshotDirectory, "settings-wallets.png"),
     fullPage: true,
   });
 });
