@@ -90,6 +90,7 @@ const IDLE_STATE: NotificationsState = {
 };
 
 const states = new Map<string, NotificationsState>();
+const localNotifications = new Map<string, NotificationItem[]>();
 const listeners = new Set<() => void>();
 const scopeConsumers = new Map<string, number>();
 const scopeDisposers = new Map<string, () => void>();
@@ -180,9 +181,14 @@ function beginFetch(scope: AccountScope): void {
   promise.then(
     (data) => {
       if (scopeLoadIds.get(stateKey(scope)) !== loadId) return;
+      const local = localNotifications.get(stateKey(scope)) ?? [];
+      const localIds = new Set(local.map((item) => item.id));
       setState(scope, (state) => ({
         ...state,
-        data,
+        data: [
+          ...local,
+          ...data.filter((item) => !localIds.has(item.id)),
+        ],
         status: "success",
         error: null,
         mutationError: null,
@@ -282,6 +288,38 @@ export function invalidateNotifications(scope?: AccountScope): void {
   scopes.forEach((scopeKey) => {
     if (scopeKey !== null) invalidateScope(scopeKey);
   });
+}
+
+/**
+ * Add a notification produced by a confirmed on-chain action to the
+ * account-scoped in-memory feed.
+ */
+export function addLocalNotification(
+  notification: NotificationItem,
+  scope: AccountScope,
+): void {
+  if (scope === null) {
+    throw new Error("Cannot add a notification without an account scope.");
+  }
+  const key = stateKey(scope);
+  const local = localNotifications.get(key) ?? [];
+  localNotifications.set(key, [
+    notification,
+    ...local.filter((item) => item.id !== notification.id),
+  ]);
+  ensureState(scope);
+  const state = getState(scope);
+  if (state.data === null) {
+    notifyListeners();
+    return;
+  }
+  setState(scope, (current) => ({
+    ...current,
+    data: [
+      notification,
+      ...(current.data ?? []).filter((item) => item.id !== notification.id),
+    ],
+  }));
 }
 
 function descriptorUpdater(

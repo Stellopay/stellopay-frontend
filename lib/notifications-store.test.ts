@@ -8,9 +8,10 @@ import {
   markAllNotificationsRead,
   markNotificationRead,
 } from "@/lib/api/notifications";
-import { realtimeRegistry } from "./realtime-registry";
+import { createAccountScope, realtimeRegistry } from "./realtime-registry";
 import type { NotificationItem } from "@/types/notification-item";
 import {
+  addLocalNotification,
   applyNotificationMutation,
   invalidateNotifications,
   selectUnreadCount,
@@ -31,6 +32,7 @@ vi.mock("@/lib/api/notifications", () => ({
 const NETWORK = { id: "stellar", name: "Stellar" };
 const ADDRESS_A = "GAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPSABOV";
 const ADDRESS_B = "G" + "B".repeat(55);
+const ADDRESS_C = "G" + "C".repeat(55);
 
 function mockWallet(address: string | null) {
   (useWallet as Mock).mockReturnValue({ address, network: NETWORK });
@@ -77,6 +79,35 @@ describe("notifications store", () => {
     expect(result.current.data).toHaveLength(2);
     expect(selectUnreadCount(result.current.data)).toBe(1);
     expect(getNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps local on-chain notifications when the API feed finishes loading", async () => {
+    mockWallet(ADDRESS_C);
+    const request = deferred<NotificationItem[]>();
+    (getNotifications as Mock).mockReturnValue(request.promise);
+    addLocalNotification(
+      {
+        id: "claim-tx-1",
+        title: "Claim confirmed",
+        message: "Agreement #1 was claimed.",
+        category: "payments",
+        read: false,
+        timestamp: "2026-12-22T08:00:00.000Z",
+      },
+      createAccountScope(NETWORK.id, ADDRESS_C),
+    );
+
+    const { result } = renderHook(() => useNotifications());
+    await act(async () => {
+      request.resolve([notification("api-item")]);
+      await request.promise;
+    });
+
+    await waitFor(() => expect(result.current.status).toBe("success"));
+    expect(result.current.data?.map((item) => item.id)).toEqual([
+      "claim-tx-1",
+      "api-item",
+    ]);
   });
 
   it("shares one in-flight fetch across mounted consumers", async () => {
