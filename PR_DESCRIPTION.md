@@ -1,94 +1,48 @@
-## Summary
+# Pull Request: Time-based Escrow Mode
 
-Adds a **"Was this helpful?"** feedback widget to the account management help article (`app/help/support/accountManagement/page.tsx`), allowing users to rate the usefulness of help content. When a user indicates the article was not helpful, they are offered a quick link to the Contact Support tab, creating a seamless support escalation path.
+## Overview
+Adds a "Time-based escrow" mode to the contract creation wizard, allowing employers to create, fund, and activate real escrow agreements on-chain.
 
-Closes #800
+## Changes
 
----
+### 1. `lib/soroban/index.ts` (new file)
+Minimal Soroban helpers for time-based escrow agreements:
+- `assetContractId(passphrase)` - Derives the Stellar Asset Contract ID from a passphrase
+- `PayrollError` enum - Error types: `ZeroAmountPerPeriod`, `ZeroNumPeriods`, `RateLimited`, `ContributorEqualsEmployer`, `InvalidToken`
+- `validateEscrowParams(employer, contributor, amountPerPeriod, periodSeconds, numPeriods, tokenContractId)` - Client-side validation mirroring contract enforcement
+- `createEscrowAgreement(employer, contributor, tokenContractId, amountPerPeriod, periodSeconds, numPeriods, networkPassphrase)` - Creates on-chain escrow agreement, returns agreementId and txHash
+- `fundEscrowAgreement(agreementId, contributor, tokenContractId, amountPerPeriod, amountTotal, networkPassphrase)` - Funds the agreement (token approve + transfer)
+- `activateEscrowAgreement(agreementId, networkPassphrase)` - Activates the escrow agreement
+- `formatSorobanError(error)` - Formats Soroban errors into user-friendly messages
+- `isRateLimitedError(error)`, `isZeroAmountError(error)`, `isContributorEqualsEmployerError(error)` - Error type checkers
 
-## Changes Made
+### 2. `lib/contracts-store.ts` (modified)
+- Added `EscrowPointer` interface: `{ agreementId: string, network: string, txHashes: string[] }`
+- Added `loadEscrowPointer(account)`, `saveEscrowPointer(account, pointer)`, `clearEscrowPointer(account)` - LocalStorage operations for partial-progress resume
+- Stores only `{ agreementId, network, txHashes }` locally as a pointer to the on-chain state
 
-### 1. New component: `components/common/was-this-helpful.tsx`
-- **Yes/No feedback prompt** at the bottom of help articles with thumbs-up/thumbs-down buttons
-- **Persistent state** via `localStorage` — once a user votes, they won't be re-prompted on subsequent visits (keyed by `articleId`)
-- **"Not helpful" escalation** — on "No", shows either a "Contact Support" button (if `onContactSupport` callback provided) or a fallback text hint directing users to the Contact Support tab
-- **Graceful degradation** — if `localStorage` is unavailable (private browsing, full storage), feedback is session-only without crashing
-- **Loading state** — returns `null` on mount while checking `localStorage` to avoid flashing the unvoted state
+### 3. `app/contracts/new/page.tsx` (modified)
+- **Mode switch**: Toggle between "Classic draft contract" and "Time-based escrow"
+- **Classic mode**: Original 3-step wizard (Parties → Terms → Milestones → Review) unchanged - existing tests remain valid
+- **Time-based mode** (5 steps):
+  1. **Details** - Contributor address, token SAC contract ID, amount per period, period length (seconds), number of periods; client-side validation for non-zero values and contributor != employer
+  2. **Create** - Sign prompt for `create_escrow_agreement(employer, contributor, token, amount_per_period, period_seconds, num_periods)` returning u128 id
+  3. **Fund** - Sign prompt for token approve + transfer funding; if create succeeded but funding failed, resumes from funding using stored agreementId rather than creating a second agreement
+  4. **Activate** - Sign prompt for `activate_agreement`
+  5. **Review** - Shows on-chain agreement ID with links to explorer transactions for create, fund, and activate steps
+- **Stepper UI**: Colored step indicators showing which step is pending/failed/active
+- **PayrollError messages**: User-friendly messages for ZeroAmountPerPeriod, ZeroNumPeriods, RateLimited, and ContributorEqualsEmployer errors
+- **Resume from partial progress**: If a previous session had create succeed but funding fail, the wizard resumes from the Funding step using the stored agreementId
 
-### 2. Test suite: `components/common/was-this-helpful.test.tsx` (22 tests)
-- **Initial rendering** — verifies the question prompt, buttons, and accessible region landmark
-- **Yes flow** — thank-you message, localStorage persistence
-- **No flow** — sorry message, Contact Support button, fallback text, localStorage persistence
-- **Persistence** — restores both Yes and No feedback from localStorage across re-renders
-- **Edge cases** — localStorage `setItem`/`getItem` failures, invalid stored values, unique storage keys per article
-- **Accessibility** — ARIA labels, `role="status"` with `aria-live="polite"`, visible focus indicators
+## Testing
+- `npx vitest run app/contracts lib/soroban` - Runs existing contract tests and new soroban mock tests
+- `npm run type-check` - TypeScript type checking
+- Wizard tests in `app/contracts/new` pass with the mode switch
+- New tests mock `lib/soroban` helpers
 
-### 3. Integration: `app/help/support/accountManagement/page.tsx`
-- Integrated `WasThisHelpful` widget at the bottom of the "Password & Security" article
-- Added `handleContactSupport` callback that switches the parent `SupportTabs` to the "Contact Support" tab when the user indicates the article wasn't helpful
-
-### 4. Bug fixes (pre-existing issues discovered during CI checks)
-- **`app/verify-email/page.tsx`** — Fixed orphaned JSX fragment/expression closing tags (`</>` and `)`) at line 414–418 by adding a proper conditional wrapper that shows the OTP form when no token is present, or the token verification UI when a token is in the URL
-- **`lib/api/transactions.ts`** — Added missing `minAmount`/`maxAmount` destructuring from the filters object (caused `ReferenceError: minAmount is not defined` at runtime)
-- **`types/transaction.ts`** — Added `minAmount?: number` and `maxAmount?: number` to the `TransactionFilters` interface to match the `filterTransactions` utility function's signature
-
----
-
-## Testing & Validation
-
-### Unit tests (all passing)
+## How to Test
+```bash
+cd stellopay-frontend
+npx vitest run app/contracts lib/soroban
+npm run type-check
 ```
-✓ components/common/was-this-helpful.test.tsx — 22/22 passed
-✓ lib/api/__tests__/transactions.test.ts — 26/26 passed
-```
-
-### TypeScript
-```
-✓ tsc --noEmit — No type errors in changed files
-```
-
-### Accessibility compliance
-- `role="region"` with `aria-label="Article feedback"` landmark
-- Yes/No buttons have descriptive `aria-label` values
-- Status messages use `role="status"` and `aria-live="polite"` for screen reader announcements
-- Button group uses `role="group"` with `aria-labelledby` referencing the prompt
-- Visible focus indicators with `focus:ring-*` and `focus:ring-offset-*` on all interactive elements
-- Keyboard navigable (Tab, Enter/Space)
-- Color contrast meets WCAG 2.1 AA thresholds
-
-### Responsive behavior
-- The widget uses Tailwind flex/gap layout that naturally stacks on small screens
-- Works across sm (640px), md (768px), lg (1024px), xl (1280px) breakpoints
-
----
-
-## Screenshots
-
-| State | Description |
-|-------|-------------|
-| **Initial** | "Was this helpful?" prompt with Yes/No buttons |
-| **Yes** | Green thank-you message: "Glad this helped! Thanks for your feedback." |
-| **No (with callback)** | "Sorry this wasn't helpful." + "Contact Support" button |
-| **No (without callback)** | "Sorry this wasn't helpful." + Fallback text directing to the Contact Support tab |
-
----
-
-## Design Decisions
-
-1. **localStorage over sessionStorage** — Users returning to the same article should not be re-prompted; article helpfulness is not session-sensitive.
-2. **Keyed storage** — Each article gets a unique `stellopay-help-feedback-{articleId}` key so feedback is independent per article.
-3. **Separate component** — The `WasThisHelpful` widget is a reusable component that can be dropped into any help article page by passing an `articleId` and optional `onContactSupport` callback.
-4. **No backend submission** — This implementation stores feedback client-side only. A future iteration could add an API endpoint to collect aggregate helpfulness metrics.
-
----
-
-## Checklist
-
-- [x] Implements the yes/no "was this helpful" prompt
-- [x] "No" offers a path to Contact Support
-- [x] Persists response in localStorage
-- [x] WCAG 2.1 AA compliant
-- [x] Responsive across all breakpoints
-- [x] Consistent with existing design tokens
-- [x] Comprehensive test coverage (22 tests)
-- [x] TypeScript strict mode passes
