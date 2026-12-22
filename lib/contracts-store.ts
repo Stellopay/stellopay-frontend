@@ -31,6 +31,72 @@ interface ContractsEnvelope {
   contracts: Contract[];
 }
 
+/** Local pointer stored for an escrow agreement (opaque to on-chain state). */
+export interface EscrowPointer {
+  agreementId: string;
+  network: string;
+  txHashes: string[]; // [createTxHash, fundTxHash, activateTxHash]; empty if not yet submitted
+}
+
+/** Key under which the escrow pointer is stored in localStorage. */
+export const ESCROW_POINTER_STORAGE_KEY = "stellopay.escrow.pointer";
+
+function getEscrowStorageKey(
+  account: string | null | undefined,
+): string {
+  const scope = typeof account === "string" ? account.trim() : "";
+  return scope ? `${ESCROW_POINTER_STORAGE_KEY}.${scope}` : ESCROW_POINTER_STORAGE_KEY;
+}
+
+function parseEscrowPointer(value: unknown): EscrowPointer | null {
+  if (typeof value !== "object" || value === null) return null;
+  const candidate = value as { agreementId: string; network: string; txHashes: unknown };
+  if (typeof candidate.agreementId !== "string") return null;
+  if (typeof candidate.network !== "string") return null;
+  const hashes = candidate.txHashes;
+  const txHashesArray = Array.isArray(hashes) ? hashes : [hashes].filter(Boolean) as string[];
+  return {
+    agreementId: candidate.agreementId,
+    network: candidate.network,
+    txHashes: txHashesArray,
+  };
+}
+
+export function loadEscrowPointer(
+  account: string | null | undefined,
+): EscrowPointer | null {
+  const raw = safeStorage.getItem(getEscrowStorageKey(account));
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parseEscrowPointer(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function saveEscrowPointer(
+  account: string | null | undefined,
+  pointer: EscrowPointer,
+): boolean {
+  return safeStorage.setItem(
+    getEscrowStorageKey(account),
+    JSON.stringify(pointer),
+  );
+}
+
+/** Resets the local escrow pointer, removing any partial progress. */
+export function clearEscrowPointer(
+  account: string | null | undefined,
+): void {
+  safeStorage.removeItem(getEscrowStorageKey(account));
+}
+
+interface ContractsEnvelope {
+  version: number;
+  contracts: Contract[];
+}
+
 export function getContractsStorageKey(
   account: string | null | undefined,
 ): string {
