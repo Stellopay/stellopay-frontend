@@ -1,9 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import React from "react";
+import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { axe } from "vitest-axe";
-import TaxDocumentsSection, {
-  AVAILABLE_TAX_DOCUMENTS,
-} from "./tax-documents-section";
+import TaxDocumentsSection, { AVAILABLE_TAX_DOCUMENTS } from "./tax-documents-section";
+import type { Transaction } from "@/types/transaction";
+import * as taxReportModule from "@/utils/taxReport";
 
 describe("TaxDocumentsSection", () => {
   it("renders every available tax document row and the table caption", () => {
@@ -54,14 +55,8 @@ describe("TaxDocumentsSection", () => {
   it("passes axe accessibility audit on the default render", async () => {
     const { container } = render(<TaxDocumentsSection />);
     expect((await axe(container)).violations).toHaveLength(0);
-import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import TaxDocumentsSection, {
-  AVAILABLE_TAX_DOCUMENTS,
-} from "./tax-documents-section";
-import type { Transaction } from "@/types/transaction";
-import * as taxReportModule from "@/utils/taxReport";
+  });
+});
 
 // Mock useTransactions hook so we have full control over test environments
 vi.mock("@/hooks/useTransactions", () => ({

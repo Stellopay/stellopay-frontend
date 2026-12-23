@@ -240,6 +240,11 @@ export async function signFreighterTransaction(
     throw new Error(result.error.message ?? "Freighter signing failed.");
   }
 
+  if (!result?.signedTxXdr) {
+    throw new Error("Freighter returned an empty signed transaction.");
+  }
+  return result.signedTxXdr;
+}
   return result.signedTxXdr;
 }
 

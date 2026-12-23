@@ -1,6 +1,18 @@
 import { LoginFormValues } from "@/types/auth";
+import { getApiBaseUrl } from "./profile";
 
-export type AuthErrorKind = "network" | "http" | "unknown";
+export type AuthErrorKind = "network" | "http" | "not_configured" | "unknown";
+
+const NOT_CONFIGURED_MESSAGE =
+  "Authentication service is not configured yet. Please try again later.";
+
+function requireApiBaseUrl(): string {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    throw new AuthError(NOT_CONFIGURED_MESSAGE, "not_configured");
+  }
+  return baseUrl;
+}
 
 /**
  * Custom error class for authentication failures.
@@ -57,8 +69,7 @@ export class OAuthCallbackError extends Error {
  * to prevent leaking server detail.
  */
 export async function login(credentials: LoginFormValues): Promise<void> {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api";
+  const baseUrl = requireApiBaseUrl();
 
   try {
     const response = await fetch(`${baseUrl}/auth/login`, {
@@ -103,10 +114,11 @@ export async function login(credentials: LoginFormValues): Promise<void> {
  * 
  * @param token - The verification token from the URL query parameter.
  * @throws {VerifyEmailError} With code TOKEN_EXPIRED, TOKEN_INVALID, or VERIFICATION_FAILED.
+ * @throws {AuthError} If the API base URL is not configured.
  * @throws {Error} For network or other unexpected failures.
  */
 export async function verifyEmailToken(token: string): Promise<void> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api";
+  const baseUrl = requireApiBaseUrl();
 
   try {
     const response = await fetch(`${baseUrl}/auth/verify-email`, {
@@ -147,10 +159,11 @@ export async function verifyEmailToken(token: string): Promise<void> {
  * Resends a verification email to the given address.
  * 
  * @param email - The email address to send the verification to.
+ * @throws {AuthError} If the API base URL is not configured.
  * @throws {Error} If the request fails.
  */
 export async function resendVerificationEmail(email: string): Promise<void> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api";
+  const baseUrl = requireApiBaseUrl();
 
   try {
     const response = await fetch(`${baseUrl}/auth/resend-verification`, {
@@ -224,8 +237,7 @@ function getErrorMessage(code: OAuthCallbackError["code"]): string {
  * @throws {AuthError} If the request fails, with a sanitized message.
  */
 export async function sendMagicLink(email: string): Promise<void> {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api";
+  const baseUrl = requireApiBaseUrl();
 
   try {
     const response = await fetch(`${baseUrl}/auth/magic-link`, {
@@ -262,8 +274,7 @@ export async function sendMagicLink(email: string): Promise<void> {
  * @throws {AuthError} If token refresh fails (unrecoverable expiry/invalidation).
  */
 export async function refreshToken(refreshToken?: string): Promise<{ accessToken?: string; csrfToken?: string }> {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api";
+  const baseUrl = requireApiBaseUrl();
 
   try {
     const response = await fetch(`${baseUrl}/auth/refresh`, {
@@ -301,8 +312,7 @@ export async function refreshToken(refreshToken?: string): Promise<{ accessToken
  * @throws {AuthError} If a network or server error occurs.
  */
 export async function sendPasswordResetEmail(email: string): Promise<void> {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api";
+  const baseUrl = requireApiBaseUrl();
 
   try {
     const response = await fetch(`${baseUrl}/auth/forgot-password`, {

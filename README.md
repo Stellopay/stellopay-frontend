@@ -80,6 +80,18 @@ NEXT_PUBLIC_STELLO_PAY_CONTRACT_ID_FUTURENET
 
 The portal uses the public Soroban RPC endpoint for each network by default. Override those endpoints with `NEXT_PUBLIC_STELLAR_RPC_URL_STELLAR`, `NEXT_PUBLIC_STELLAR_RPC_URL_TESTNET`, or `NEXT_PUBLIC_STELLAR_RPC_URL_FUTURENET` when using a private or archival RPC service. `NEXT_PUBLIC_STELLO_START_LEDGER` optionally sets the first ledger to scan for employee-added and payroll-claimed events; it defaults to ledger 1. RPC providers may prune old event history, so use an archival endpoint to discover older agreements and claims.
 
+### Soroban RPC Configuration (optional)
+
+To enable on-chain reads and writes against `stello_pay_contract`, configure both the RPC URL and deployed contract ID for each network you want to enable (see `.env.example`):
+
+| Network | RPC URL variable | Contract ID variable |
+| --- | --- | --- |
+| Mainnet (`stellar`) | `NEXT_PUBLIC_SOROBAN_RPC_URL_MAINNET` | `NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_MAINNET` |
+| Testnet (`testnet`) | `NEXT_PUBLIC_SOROBAN_RPC_URL_TESTNET` | `NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_TESTNET` |
+| Futurenet (`futurenet`) | `NEXT_PUBLIC_SOROBAN_RPC_URL_FUTURENET` | `NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_FUTURENET` |
+
+If either variable is missing or invalid for a network, `getSorobanConfig(network)` in `lib/soroban/config.ts` returns `null` and contract features are disabled on that network. The Content-Security-Policy `connect-src` directive in `lib/security-headers.ts` automatically permits **only** the origins of the configured `NEXT_PUBLIC_SOROBAN_RPC_URL_*` variables.
+
 Run the dev server
 Bash
 
@@ -97,6 +109,25 @@ Unit tests npm run test Vitest with coverage
 Unit tests (watch) npm run test:watch Vitest in watch mode
 E2E tests npm run test:e2e Playwright (npx playwright test)
 Format npm run prettier Prettier write
+
+### E2E tests without a live backend
+
+The default Playwright matrix intercepts backend-shaped requests in-browser
+using the shared fixture in `e2e/fixtures/` (`test.ts` + `api-mocks.ts`, typed
+against `lib/api/*`). No backend or seeded data is required for
+`npm run test:e2e`.
+
+- Specs tagged `@backend` (currently `e2e/backend-live.spec.ts`) are excluded
+  from the default projects via `grepInvert` in `playwright.config.ts`. Run
+  them against a live backend with
+  `E2E_BACKEND=1 NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:3000/api npx playwright test --project=backend`.
+- `@visual` specs (`tests/dark-mode-screenshots.spec.ts`) are also excluded
+  until their screenshot baselines are committed; regenerate them with
+  `npx playwright test tests/dark-mode-screenshots.spec.ts --update-snapshots`.
+- In CI (`CI=true`), `playwright.config.ts` runs 4 workers in parallel; local
+  runs stay at 1 worker.
+
+See `docs/PLAYWRIGHT_E2E_A11Y.md` for the full inventory and #1399 notes.
 Wallet and network state
 The connected wallet and the active network live in a single React context, WalletProvider, declared in context/wallet-context.tsx. The provider is wrapped around the entire app in the App Router (app/layout.tsx), so every surface that needs to know which account or network is active reads from the same source of truth.
 

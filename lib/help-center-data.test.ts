@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { filterTopics, HELP_TOPICS, type HelpTopic } from "@/lib/help-center-data";
+import {
+  ACCOUNT_MANAGEMENT_ARTICLES,
+  SECURITY_PRIVACY_ARTICLES,
+} from "@/lib/help-articles";
 
 describe("help-center-data", () => {
   describe("HELP_TOPICS", () => {
@@ -70,7 +74,9 @@ describe("help-center-data", () => {
       const result = filterTopics("account");
       expect(result.length).toBeGreaterThan(0);
       expect(result.some((t) => t.id === "account-management")).toBe(true);
-      expect(result.some((t) => t.id === "notifications-alerts")).toBe(true);
+      // "Notifications & Alerts" has no "account" in its title, subtitle or
+      // keywords, so a title search for "account" must not return it.
+      expect(result.some((t) => t.id === "notifications-alerts")).toBe(false);
 
       const resultUpper = filterTopics("ACCOUNT");
       expect(resultUpper.length).toBe(result.length);
@@ -132,5 +138,30 @@ describe("help-center-data", () => {
       expect(HELP_TOPICS.length).toBe(originalLength);
       expect(HELP_TOPICS.map((t) => t.id)).toEqual(originalIds);
     });
+  });
+});
+
+describe("help-center-data article search", () => {
+  const articleGroups = [
+    { topicId: "account-management", articles: ACCOUNT_MANAGEMENT_ARTICLES },
+    { topicId: "security-privacy", articles: SECURITY_PRIVACY_ARTICLES },
+  ] as const;
+
+  for (const { topicId, articles } of articleGroups) {
+    for (const article of Object.values(articles)) {
+      it(`finds the "${article.title}" article's topic from each of its keywords`, () => {
+        expect(article.keywords.length).toBeGreaterThan(0);
+        for (const keyword of article.keywords) {
+          const ids = filterTopics(keyword).map((topic) => topic.id);
+          expect(ids).toContain(topicId);
+        }
+      });
+    }
+  }
+
+  it("does not add duplicate keywords to a topic", () => {
+    for (const topic of HELP_TOPICS) {
+      expect(new Set(topic.keywords).size).toBe(topic.keywords.length);
+    }
   });
 });

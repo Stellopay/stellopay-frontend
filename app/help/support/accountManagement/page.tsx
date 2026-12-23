@@ -6,6 +6,8 @@ import { useCallback, useState } from "react";
 import Link from "next/link";
 import SupportTabs from "@/components/common/support-tabs";
 import { WasThisHelpful } from "@/components/common/was-this-helpful";
+import { HelpArticleContent } from "@/components/help/help-article";
+import { ACCOUNT_MANAGEMENT_ARTICLES } from "@/lib/help-articles";
 
 export default function AccountManagement() {
   const [activeTab, setActiveTab] = useState("Client FAQ");
@@ -98,11 +100,9 @@ export default function AccountManagement() {
                     value="profile-settings"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Profile Settings content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent
+                      article={ACCOUNT_MANAGEMENT_ARTICLES.profileSettings}
+                    />
                   </TabsContent>
 
                   <TabsContent
@@ -254,41 +254,33 @@ export default function AccountManagement() {
                     value="account-verification"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Account Verification content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent
+                      article={ACCOUNT_MANAGEMENT_ARTICLES.accountVerification}
+                    />
                   </TabsContent>
 
                   <TabsContent
                     value="linked-accounts"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Linked Accounts content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent
+                      article={ACCOUNT_MANAGEMENT_ARTICLES.linkedAccounts}
+                    />
                   </TabsContent>
 
                   <TabsContent value="login-issues" className="mt-0 h-full p-8">
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Login Issues content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent
+                      article={ACCOUNT_MANAGEMENT_ARTICLES.loginIssues}
+                    />
                   </TabsContent>
 
                   <TabsContent
                     value="account-deactivation"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Account Deactivation content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent
+                      article={ACCOUNT_MANAGEMENT_ARTICLES.accountDeactivation}
+                    />
                   </TabsContent>
                 </div>
               </div>

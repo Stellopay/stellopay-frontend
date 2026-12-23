@@ -1,9 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   login,
   verifyEmailToken,
   resendVerificationEmail,
   sendMagicLink,
+  refreshToken,
   sendPasswordResetEmail,
   simulateOAuth,
   AuthError,
@@ -17,6 +18,11 @@ global.fetch = vi.fn();
 describe("lib/api/auth.ts", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "https://api.example.com/api");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe("login", () => {
@@ -64,6 +70,15 @@ describe("lib/api/auth.ts", () => {
       await expect(promise).rejects.toThrow(AuthError);
       await expect(promise).rejects.toThrow("Unable to connect. Please check your internet connection and try again.");
       await expect(promise).rejects.toMatchObject({ kind: "network" });
+    });
+
+    it("should throw AuthError (not_configured) when API base URL is missing", async () => {
+      vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+
+      const promise = login(validCredentials);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "not_configured" });
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
@@ -116,6 +131,15 @@ describe("lib/api/auth.ts", () => {
 
       await expect(verifyEmailToken(token)).rejects.toThrow("An error occurred during verification. Please try again later.");
     });
+
+    it("should throw AuthError (not_configured) when API base URL is missing", async () => {
+      vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+
+      const promise = verifyEmailToken(token);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "not_configured" });
+      expect(fetch).not.toHaveBeenCalled();
+    });
   });
 
   describe("resendVerificationEmail", () => {
@@ -137,10 +161,19 @@ describe("lib/api/auth.ts", () => {
       await expect(resendVerificationEmail(email)).rejects.toThrow("Failed to resend verification email. Please try again.");
     });
 
-    it("should throw generic Error on fetch network rejection", async () => {
+    it("should throw Error on fetch network rejection", async () => {
       vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-      await expect(resendVerificationEmail(email)).rejects.toThrow("An error occurred. Please try again later.");
+      await expect(resendVerificationEmail(email)).rejects.toThrow("Failed to fetch");
+    });
+
+    it("should throw AuthError (not_configured) when API base URL is missing", async () => {
+      vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+
+      const promise = resendVerificationEmail(email);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "not_configured" });
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
@@ -160,15 +193,68 @@ describe("lib/api/auth.ts", () => {
         ok: false,
       } as Response);
 
-      await expect(sendMagicLink(email)).rejects.toThrow(AuthError);
-      await expect(sendMagicLink(email)).rejects.toThrow("Could not send login link. Please check the email address and try again.");
+      const promise = sendMagicLink(email);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toThrow("Could not send login link. Please check the email address and try again.");
     });
 
     it("should throw AuthError on fetch network rejection", async () => {
       vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-      await expect(sendMagicLink(email)).rejects.toThrow(AuthError);
-      await expect(sendMagicLink(email)).rejects.toThrow("An error occurred. Please try again later.");
+      const promise = sendMagicLink(email);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toThrow("An error occurred. Please try again later.");
+    });
+
+    it("should throw AuthError (not_configured) when API base URL is missing", async () => {
+      vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+
+      const promise = sendMagicLink(email);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "not_configured" });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("refreshToken", () => {
+    it("should return new tokens on a successful 200 response", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ accessToken: "new-access", csrfToken: "new-csrf" }),
+      } as Response);
+
+      await expect(refreshToken("old-refresh")).resolves.toEqual({
+        accessToken: "new-access",
+        csrfToken: "new-csrf",
+      });
+    });
+
+    it("should throw AuthError (http) on non-2xx response", async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+      } as Response);
+
+      const promise = refreshToken("old-refresh");
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "http" });
+    });
+
+    it("should throw AuthError (network) on fetch network rejection", async () => {
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      const promise = refreshToken("old-refresh");
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "network" });
+    });
+
+    it("should throw AuthError (not_configured) when API base URL is missing", async () => {
+      vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+
+      const promise = refreshToken("old-refresh");
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "not_configured" });
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
@@ -227,6 +313,15 @@ describe("lib/api/auth.ts", () => {
       const promise = sendPasswordResetEmail(email);
       await expect(promise).rejects.toThrow(AuthError);
       await expect(promise).rejects.toMatchObject({ kind: "network" });
+    });
+
+    it("should throw AuthError (not_configured) when API base URL is missing", async () => {
+      vi.stubEnv("NEXT_PUBLIC_API_BASE_URL", "");
+
+      const promise = sendPasswordResetEmail(email);
+      await expect(promise).rejects.toThrow(AuthError);
+      await expect(promise).rejects.toMatchObject({ kind: "not_configured" });
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 

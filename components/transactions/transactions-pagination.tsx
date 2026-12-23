@@ -91,17 +91,29 @@ export default function TransactionsPagination({
 }: TransactionsPaginationProps) {
   const navId = useId();
   const jumpInputId = useId();
-  const totalPages = getTotalPages(totalItems, itemsPerPage);
+  const totalUnknown = totalItems === null;
+  const knownTotal = totalItems ?? 0;
+  const totalPages = totalUnknown
+    ? 0
+    : getTotalPages(knownTotal, itemsPerPage);
 
-  // Guard: clamp currentPage to valid range
-  const safePage = Math.min(Math.max(currentPage, 1), Math.max(totalPages, 1));
+  // Guard: clamp currentPage to valid range (unknown totals trust the caller).
+  const safePage = totalUnknown
+    ? Math.max(currentPage, 1)
+    : Math.min(Math.max(currentPage, 1), Math.max(totalPages, 1));
 
   const startItem =
-    totalItems === 0 ? 0 : getStartIndex(safePage, itemsPerPage) + 1;
-  const endItem = Math.min(getEndIndex(safePage, itemsPerPage), totalItems);
+    !totalUnknown && knownTotal === 0
+      ? 0
+      : getStartIndex(safePage, itemsPerPage) + 1;
+  const endItem = totalUnknown
+    ? getEndIndex(safePage, itemsPerPage)
+    : Math.min(getEndIndex(safePage, itemsPerPage), knownTotal);
 
   const isFirstPage = safePage === 1;
-  const isLastPage = safePage === totalPages || totalPages === 0;
+  const isLastPage = totalUnknown
+    ? false
+    : safePage === totalPages || totalPages === 0;
 
   /** Raw string value of the jump-to-page input. */
   const [jumpValue, setJumpValue] = useState("");
@@ -110,11 +122,15 @@ export default function TransactionsPagination({
 
   const go = useCallback(
     (page: number) => {
-      if (onPageChange && page >= 1 && page <= totalPages) {
+      if (
+        onPageChange &&
+        page >= 1 &&
+        (totalUnknown || page <= totalPages)
+      ) {
         onPageChange(page);
       }
     },
-    [onPageChange, totalPages],
+    [onPageChange, totalPages, totalUnknown],
   );
 
   /** Keyboard handler for the page-button list */
@@ -156,8 +172,8 @@ export default function TransactionsPagination({
 
     setJumpError(false);
     setJumpValue("");
-    go(clampPage(parsed, totalPages));
-  }, [jumpValue, safePage, totalPages, go]);
+    go(totalUnknown ? parsed : clampPage(parsed, totalPages));
+  }, [jumpValue, safePage, totalPages, totalUnknown, go]);
 
   /** Allow submitting the jump input with the Enter key. */
   const handleJumpKeyDown = useCallback(
@@ -191,7 +207,8 @@ export default function TransactionsPagination({
         className="text-gray-400 text-sm order-2 lg:order-1"
         aria-live="polite"
       >
-        Showing {startItem} to {endItem} of {totalItems} items
+        Showing {startItem} to {endItem}
+        {totalUnknown ? "" : ` of ${knownTotal} items`}
       </span>
 
       {/* Page controls */}
@@ -272,7 +289,7 @@ export default function TransactionsPagination({
           id={jumpInputId}
           type="number"
           min={1}
-          max={totalPages}
+          max={totalPages > 0 ? totalPages : undefined}
           value={jumpValue}
           onChange={(e) => {
             setJumpValue(e.target.value);
