@@ -67,7 +67,18 @@ Bash
 git clone <repository-url>
 cd stellopay-frontend
 npm install
-No environment variables are required to run the app locally — the dashboard is currently backed by mock data in public/data/mock-data.ts and lib/demo-data.ts.
+No environment variables are required to run the app locally — the dashboard is currently backed by mock data in public/data/mock-data.ts and lib/demo-data.ts. The claims portal requires the Soroban contract configuration below.
+
+Claims portal
+Set the deployed StelloPay contract address for each supported network:
+
+```text
+NEXT_PUBLIC_STELLO_PAY_CONTRACT_ID_STELLAR
+NEXT_PUBLIC_STELLO_PAY_CONTRACT_ID_TESTNET
+NEXT_PUBLIC_STELLO_PAY_CONTRACT_ID_FUTURENET
+```
+
+The portal uses the public Soroban RPC endpoint for each network by default. Override those endpoints with `NEXT_PUBLIC_STELLAR_RPC_URL_STELLAR`, `NEXT_PUBLIC_STELLAR_RPC_URL_TESTNET`, or `NEXT_PUBLIC_STELLAR_RPC_URL_FUTURENET` when using a private or archival RPC service. `NEXT_PUBLIC_STELLO_START_LEDGER` optionally sets the first ledger to scan for employee-added and payroll-claimed events; it defaults to ledger 1. RPC providers may prune old event history, so use an archival endpoint to discover older agreements and claims.
 
 ### Soroban RPC Configuration (optional)
 

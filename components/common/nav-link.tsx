@@ -9,6 +9,7 @@ import {
   TransactionIcon,
 } from "@/public/svg/svg";
 import { Users, Wallet } from "lucide-react";
+import { HandCoins, Users } from "lucide-react";
 import { Bell } from "lucide-react";
 import { motion } from "framer-motion";
 import { ClipboardCheck, Scale } from "lucide-react";
@@ -62,6 +63,9 @@ export const NAV_LINKS: NavItem[] = [
       <Wallet className="h-5 w-5" style={{ color }} aria-hidden="true" />
     ),
     route: "/payroll",
+    link: "Claims",
+    icon: (color: string) => <HandCoins className="h-5 w-5" style={{ color }} />,
+    route: "/claims",
   },
   {
     link: "Help/Support",
@@ -259,6 +263,9 @@ export const NavLink = () => {
         <Wallet className="h-5 w-5" style={{ color }} aria-hidden="true" />
       ),
       route: "/payroll",
+      link: "Claims",
+      icon: (color: string) => <HandCoins className="h-5 w-5" style={{ color }} />,
+      route: "/claims",
     },
     {
       link: "Recipients",
