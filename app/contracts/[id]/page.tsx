@@ -21,6 +21,7 @@ import { signFreighterTransaction } from "@/lib/stellar/freighter";
 import {
   cancelAgreement,
   getAgreement,
+  getStelloPayContractId,
   normalizeSorobanErrorMessage,
   pauseAgreement,
   resumeAgreement,
@@ -30,8 +31,31 @@ import {
 } from "@/lib/soroban/stello-pay-contract";
 import type { Contract, ContractStatus } from "@/types/contract";
 import { formatMinorUnits } from "@/utils/moneyUtils";
+import { baseUnitsToDecimal, decimalToBaseUnits } from "@/lib/soroban/amounts";
+import { usePendingAction } from "@/hooks/usePendingAction";
 import { truncateStellarAddress } from "@/utils/stellarAddress";
 import { cn } from "@/utils/commonUtils";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  addMilestone,
+  approveMilestone,
+  batchClaimMilestones,
+  claimMilestone,
+  fundMilestoneAgreement,
+  getMilestone,
+  getMilestoneCount,
+  rejectMilestone,
+  type Milestone,
+} from "@/lib/soroban/milestones";
 import {
   ContractActionDialog,
   type ContractDialogAction,
@@ -78,6 +102,107 @@ function getLifecycleActions(status: ContractStatus): ContractDialogAction[] {
   return [];
 }
 
+type MilestoneAction = "fund" | "add" | "approve" | "reject" | "claim" | "batch";
+
+function MilestoneActionDialog({
+  action,
+  milestoneId,
+  amount,
+  disabled,
+  onConfirm,
+}: {
+  action: MilestoneAction;
+  milestoneId?: number;
+  amount?: bigint;
+  disabled?: boolean;
+  onConfirm: (amountOrReason?: string) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const { isPending, error, run, reset } = usePendingAction();
+  const needsAmount = action === "fund" || action === "add";
+  const needsReason = action === "reject";
+  const labels: Record<MilestoneAction, { trigger: string; confirm: string; title: string }> = {
+    fund: { trigger: "Fund", confirm: "Fund agreement", title: "Fund this agreement?" },
+    add: { trigger: "Add milestone", confirm: "Add milestone", title: "Add a milestone?" },
+    approve: { trigger: "Approve", confirm: "Approve milestone", title: "Approve this milestone?" },
+    reject: { trigger: "Reject", confirm: "Reject milestone", title: "Reject this milestone?" },
+    claim: { trigger: "Claim", confirm: "Claim milestone", title: "Claim this milestone?" },
+    batch: { trigger: "Batch claim approved", confirm: "Claim approved", title: "Claim all approved milestones?" },
+  };
+  const label = labels[action];
+
+  const handleConfirm = async () => {
+    const succeeded = await run(async () => {
+      if (needsAmount) {
+        if (!value.trim()) throw new Error("Enter an amount.");
+        await onConfirm(decimalToBaseUnits(value, 7).toString());
+      } else if (needsReason) {
+        if (!value.trim()) throw new Error("Enter a rejection reason.");
+        await onConfirm(value.trim());
+      } else {
+        await onConfirm();
+      }
+    });
+    if (succeeded) setOpen(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!isPending) { setOpen(next); if (!next) { setValue(""); reset(); } } }}>
+      <DialogTrigger asChild>
+        <Button type="button" variant={action === "reject" ? "destructive" : "outline"} size="sm" disabled={disabled}>
+          {label.trigger}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="border-zinc-200 bg-white text-zinc-900 dark:border-white/10 dark:bg-[#09090B] dark:text-white">
+        <DialogHeader>
+          <DialogTitle>{label.title}</DialogTitle>
+          <DialogDescription>
+            {action === "batch"
+              ? "All approved, unclaimed milestones shown here will be claimed."
+              : needsAmount
+                ? "Enter the token amount in token units."
+                : needsReason
+                  ? "Provide a short reason for the rejection."
+                  : `Milestone #${milestoneId ?? ""} will be updated on-chain.`}
+          </DialogDescription>
+        </DialogHeader>
+        {needsAmount && (
+          <div className="space-y-2">
+            <label htmlFor={`milestone-${action}-amount`} className="text-sm font-medium">Amount</label>
+            <Input
+              id={`milestone-${action}-amount`}
+              inputMode="decimal"
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              disabled={isPending}
+              placeholder={amount ? baseUnitsToDecimal(amount, 7) : "0.00"}
+            />
+          </div>
+        )}
+        {needsReason && (
+          <div className="space-y-2">
+            <label htmlFor="milestone-rejection-reason" className="text-sm font-medium">Reason</label>
+            <Input
+              id="milestone-rejection-reason"
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              disabled={isPending}
+            />
+          </div>
+        )}
+        {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={isPending}>Cancel</Button>
+          <Button type="button" variant={action === "reject" ? "destructive" : "default"} onClick={() => void handleConfirm()} disabled={isPending}>
+            {isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> Submitting...</> : label.confirm}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function ContractDetailPage() {
   const params = useParams<{ id: string }>();
   const routeId = decodeURIComponent(String(params?.id ?? ""));
@@ -86,6 +211,7 @@ export default function ContractDetailPage() {
 
   const [localContract, setLocalContract] = useState<Contract | null>(null);
   const [agreement, setAgreement] = useState<Agreement | null>(null);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -124,6 +250,19 @@ export default function ContractDetailPage() {
     try {
       const loaded = await getAgreement(makeContext(), agreementId);
       setAgreement(loaded);
+      if (!loaded) setLoadError("Agreement not found.");
+      try {
+        const contractId = getStelloPayContractId();
+        const count = await getMilestoneCount(network.id, contractId, agreementId);
+        const entries = await Promise.all(
+          Array.from({ length: count }, (_, index) =>
+            getMilestone(network.id, contractId, agreementId, index),
+          ),
+        );
+        setMilestones(entries.filter((entry): entry is Milestone => entry !== null));
+      } catch {
+        setMilestones([]);
+      }
     } catch (error) {
       setLoadError(
         error instanceof Error
@@ -133,7 +272,7 @@ export default function ContractDetailPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [address, agreementId, makeContext]);
+  }, [address, agreementId, makeContext, network.id]);
 
   useEffect(() => {
     if (!agreementId || !address) {
@@ -162,6 +301,53 @@ export default function ContractDetailPage() {
       address.trim().toUpperCase() === employerAddress.trim().toUpperCase()
     );
   }, [address, employerAddress]);
+
+  const contributorAddress = useMemo(() => {
+    const milestoneAgreement = agreement as
+      | (Agreement & { contributor?: string })
+      | null;
+    if (milestoneAgreement?.contributor) return milestoneAgreement.contributor;
+    const contractor = localContract?.parties.find(
+      (party) => party.role === "contractor",
+    );
+    return contractor?.address;
+  }, [agreement, localContract?.parties]);
+
+  const isContributor = useMemo(() => {
+    if (!address || !contributorAddress) return false;
+    return (
+      address.trim().toUpperCase() ===
+      contributorAddress.trim().toUpperCase()
+    );
+  }, [address, contributorAddress]);
+
+  async function refreshMilestoneAction(milestoneIds: number[] = []) {
+    if (!agreementId) return;
+    const context = makeContext();
+    const loaded = await getAgreement(context, agreementId);
+    setAgreement(loaded);
+    if (milestoneIds.length > 0) {
+      const contractId = getStelloPayContractId();
+      const refreshed = await Promise.all(
+        milestoneIds.map((milestoneId) =>
+          getMilestone(network.id, contractId, agreementId, milestoneId),
+        ),
+      );
+      setMilestones((current) => {
+        const next = [...current];
+        for (let index = 0; index < milestoneIds.length; index += 1) {
+          const milestoneId = milestoneIds[index];
+          const entry = refreshed[index];
+          const existingIndex = next.findIndex((item) => item.id === milestoneId);
+          if (entry) {
+            if (existingIndex >= 0) next[existingIndex] = entry;
+            else next.push(entry);
+          }
+        }
+        return next.sort((left, right) => left.id - right.id);
+      });
+    }
+  }
 
   async function handleOnChainAction(action: ContractDialogAction) {
     if (!agreementId) return;
@@ -205,6 +391,60 @@ export default function ContractDetailPage() {
     }
   }
 
+  async function handleMilestoneAction(
+    action: MilestoneAction,
+    milestoneId?: number,
+    amountOrReason?: string,
+  ) {
+    if (!agreementId || !address) throw new Error("Connect a Stellar wallet first.");
+    const contractId = getStelloPayContractId();
+    const base = {
+      networkId: network.id,
+      contractId,
+      sourceAddress: address,
+      signTransaction: (xdr: string, passphrase: string) =>
+        signFreighterTransaction(xdr, passphrase, address),
+    };
+    if (action === "fund") {
+      await fundMilestoneAgreement({
+        ...base,
+        agreementId,
+        amount: BigInt(amountOrReason ?? "0"),
+      });
+      await refreshMilestoneAction();
+    } else if (action === "add") {
+      await addMilestone({
+        ...base,
+        agreementId,
+        amount: BigInt(amountOrReason ?? "0"),
+      });
+      await loadChainAgreement();
+    } else if (action === "approve" && milestoneId !== undefined) {
+      await approveMilestone({ ...base, agreementId, milestoneId });
+      await refreshMilestoneAction([milestoneId]);
+    } else if (action === "reject" && milestoneId !== undefined) {
+      await rejectMilestone({
+        ...base,
+        agreementId,
+        milestoneId,
+        reason: amountOrReason ?? "",
+      });
+      await refreshMilestoneAction([milestoneId]);
+    } else if (action === "claim" && milestoneId !== undefined) {
+      await claimMilestone({ ...base, agreementId, milestoneId });
+      await refreshMilestoneAction([milestoneId]);
+    } else if (action === "batch") {
+      const ids = milestones
+        .filter((milestone) => milestone.approved && !milestone.claimed)
+        .map((milestone) => milestone.id);
+      await batchClaimMilestones({ ...base, agreementId, milestoneIds: ids });
+      await refreshMilestoneAction(ids);
+    } else {
+      throw new Error("This milestone action is not available.");
+    }
+    toast.success("Milestone action submitted.");
+  }
+
   const actions: ContractDialogAction[] = agreementId
     ? agreement
       ? getLifecycleActions(status ?? "draft")
@@ -213,7 +453,11 @@ export default function ContractDetailPage() {
       ? [...getContractActions(localContract.status)]
       : [];
 
-  const notFound = !localContract && !agreementId;
+  const notFound =
+    (!localContract && !agreementId) ||
+    (Boolean(agreementId) &&
+      !isLoading &&
+      loadError === "Agreement not found.");
 
   if (notFound) {
     return (
@@ -302,7 +546,7 @@ export default function ContractDetailPage() {
         </div>
       )}
 
-      {agreementId && agreement && !isEmployer && (
+      {agreementId && agreement && isContributor && (
         <div
           role="status"
           className="rounded-xl border border-blue-300 bg-blue-50 p-4 text-sm text-blue-950 dark:border-blue-500/40 dark:bg-blue-950/30 dark:text-blue-200"
@@ -424,6 +668,104 @@ export default function ContractDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      {agreementId && agreement && (
+        <Card className="border-zinc-200 bg-white dark:border-zinc-800 dark:bg-[#111111]">
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <CardTitle className="text-lg text-zinc-900 dark:text-white">
+                  Milestones
+                </CardTitle>
+                <CardDescription>
+                  Funding and milestone approvals are recorded on-chain.
+                </CardDescription>
+              </div>
+              {isEmployer && (
+                <div className="flex flex-wrap gap-2">
+                  <MilestoneActionDialog
+                    action="fund"
+                    onConfirm={(amount) =>
+                      handleMilestoneAction("fund", undefined, amount)
+                    }
+                  />
+                  <MilestoneActionDialog
+                    action="add"
+                    onConfirm={(amount) =>
+                      handleMilestoneAction("add", undefined, amount)
+                    }
+                  />
+                </div>
+              )}
+              {isContributor &&
+                milestones.some(
+                  (milestone) => milestone.approved && !milestone.claimed,
+                ) && (
+                  <MilestoneActionDialog
+                    action="batch"
+                    onConfirm={() => handleMilestoneAction("batch")}
+                  />
+                )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {milestones.length === 0 ? (
+              <p className="text-sm text-zinc-500">No milestones found.</p>
+            ) : (
+              milestones.map((milestone) => (
+                <div
+                  key={milestone.id}
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800"
+                >
+                  <div>
+                    <p className="font-medium text-zinc-900 dark:text-white">
+                      Milestone #{milestone.id}
+                    </p>
+                    <p className="mt-1 text-sm tabular-nums text-zinc-600 dark:text-zinc-400">
+                      {baseUnitsToDecimal(milestone.amount, 7)} tokens
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-500">
+                      {milestone.status}
+                      {milestone.rejectionReason
+                        ? ` - ${milestone.rejectionReason}`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {isEmployer && !milestone.approved && !milestone.claimed && !milestone.rejected && (
+                      <>
+                        <MilestoneActionDialog
+                          action="approve"
+                          milestoneId={milestone.id}
+                          onConfirm={() =>
+                            handleMilestoneAction("approve", milestone.id)
+                          }
+                        />
+                        <MilestoneActionDialog
+                          action="reject"
+                          milestoneId={milestone.id}
+                          onConfirm={(reason) =>
+                            handleMilestoneAction("reject", milestone.id, reason)
+                          }
+                        />
+                      </>
+                    )}
+                    {isContributor && milestone.approved && !milestone.claimed && (
+                      <MilestoneActionDialog
+                        action="claim"
+                        milestoneId={milestone.id}
+                        onConfirm={() =>
+                          handleMilestoneAction("claim", milestone.id)
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {agreementId && status === "cancelled" && (
         <GracePeriodPanel
