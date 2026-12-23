@@ -5,6 +5,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useState } from "react";
 import Link from "next/link";
 import SupportTabs from "@/components/common/support-tabs";
+import { HelpArticleContent } from "@/components/help/help-article";
+import { SECURITY_PRIVACY_ARTICLES } from "@/lib/help-articles";
 
 export default function SecurityPrivacy() {
   const [activeTab, setActiveTab] = useState("Client FAQ");
@@ -321,33 +323,21 @@ export default function SecurityPrivacy() {
                     value="secure-account"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Keeping Your Account Secure content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent article={SECURITY_PRIVACY_ARTICLES.secureAccount} />
                   </TabsContent>
 
                   <TabsContent
                     value="report-suspicious"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Report Suspicious Activity content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent article={SECURITY_PRIVACY_ARTICLES.reportSuspicious} />
                   </TabsContent>
 
                   <TabsContent
                     value="data-protection"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Data Protection content coming soon
-                      </p>
-                    </div>
+                    <HelpArticleContent article={SECURITY_PRIVACY_ARTICLES.dataProtection} />
                   </TabsContent>
                 </div>
               </div>
