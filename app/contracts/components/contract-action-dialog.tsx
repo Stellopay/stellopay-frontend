@@ -93,10 +93,6 @@ interface ContractActionDialogProps {
   action: ContractDialogAction;
   onConfirm: () => void | Promise<void>;
   disabled?: boolean;
-  contract: Contract;
-  action: ContractAction;
-  onConfirm: () => void;
-  disabled?: boolean;
   disabledReason?: string;
 }
 
@@ -205,10 +201,8 @@ export function ContractActionDialog({
           </Button>
           <Button
             variant={copy.destructive ? "destructive" : "default"}
-            disabled={!isConfirmed || isPending}
+            disabled={!isConfirmed || isPending || disabled}
             onClick={() => void handleConfirm()}
-            disabled={!isConfirmed || disabled}
-            onClick={handleConfirm}
             title={disabledReason}
           >
             {isPending ? (

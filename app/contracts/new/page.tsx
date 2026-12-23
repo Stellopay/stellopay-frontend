@@ -38,13 +38,16 @@ import {
   isZeroAmountError,
   isContributorEqualsEmployerError,
 } from "@/lib/soroban";
+import { createMilestoneAgreement } from "@/lib/soroban/milestones";
+import { getStelloPayContractId } from "@/lib/soroban/stello-pay-contract";
+import { signFreighterTransaction } from "@/lib/stellar/freighter";
 
 const STEPS = ["Parties", "Terms", "Milestones", "Review"] as const;
 
 const STEP_FIELDS: Array<Array<keyof ContractWizardValues>> = [
   ["parties"],
   ["title", "description", "currency", "totalAmount", "releaseCondition", "schedule"],
-  ["milestones"],
+  ["milestones", "tokenContractId"],
   [],
 ];
 
@@ -75,6 +78,7 @@ function emptyValues(): ContractWizardValues {
       { name: "", address: "", role: "contractor" },
     ],
     releaseCondition: "milestone_approval",
+    tokenContractId: "",
     schedule: undefined,
     milestones: [
       { id: makeMilestoneId(), title: "", amount: "0.00", dueDate: "" },
@@ -144,6 +148,7 @@ function renderModeSwitch(
 function useClassicForm(
   network: { id: string; passphrase?: string },
   account: string,
+  address: string | null,
   router: ReturnType<typeof useRouter>["push"],
 ) {
   const [stepIndex, setStepIndex] = useState(0);
@@ -231,9 +236,37 @@ function useClassicForm(
       return;
     }
     try {
-      createContract(account, toContractDraft(parsed.data));
-      clearDirty();
-      toast.success("Contract saved as draft.");
+      if (parsed.data.releaseCondition === "milestone_approval") {
+        if (!address) throw new Error("Connect a Stellar wallet first.");
+        const contractor = parsed.data.parties.find(
+          (party) => party.role === "contractor",
+        );
+        if (!contractor?.address) throw new Error("Contributor address is required.");
+        const token = parsed.data.tokenContractId?.trim();
+        if (!token || !/^C[A-Z2-7]{55}$/i.test(token)) {
+          throw new Error("Enter a valid Stellar token contract address.");
+        }
+        const amounts = parsed.data.milestones.map((milestone) =>
+          BigInt(milestone.amountMinorUnits) * BigInt(100_000),
+        );
+        await createMilestoneAgreement({
+          networkId: network.id,
+          contractId: getStelloPayContractId(),
+          sourceAddress: address,
+          signTransaction: (xdr, passphrase) =>
+            signFreighterTransaction(xdr, passphrase, address),
+          contributor: contractor.address,
+          token,
+          milestones: amounts,
+        });
+        createContract(account, toContractDraft(parsed.data));
+        clearDirty();
+        toast.success("Milestone agreement submitted on-chain.");
+      } else {
+        createContract(account, toContractDraft(parsed.data));
+        clearDirty();
+        toast.success("Contract saved as draft.");
+      }
       router.push("/contracts");
     } catch (error) {
       toast.error(
@@ -539,7 +572,7 @@ export default function NewContractPage() {
   );
 
   /** Classic form instance. */
-  const classicForm = useClassicForm(network, account, router);
+  const classicForm = useClassicForm(network, account, address, router);
 
   /** Time-based escrow state instance. */
   const timeBased = useTimeBasedState(
@@ -780,6 +813,22 @@ export default function NewContractPage() {
               <h2 id="contract-milestones-heading" className="text-xl font-semibold">
                 Milestones
               </h2>
+              {classicForm.values.releaseCondition === "milestone_approval" && (
+                <div className="space-y-2">
+                  <label htmlFor="milestone-token-contract" className="text-sm font-medium">
+                    Token contract
+                  </label>
+                  <Input
+                    id="milestone-token-contract"
+                    placeholder="C..."
+                    {...classicForm.register("tokenContractId")}
+                  />
+                  <FieldError
+                    id="milestone-token-contract-error"
+                    message={classicForm.errors.tokenContractId?.message}
+                  />
+                </div>
+              )}
               <FieldError id="milestones-error" message={classicForm.errors.milestones?.message} />
               <div className="grid gap-3 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800 sm:grid-cols-[1.4fr_1fr_1fr_auto]">
                 {milestones.map((milestone, index) => (

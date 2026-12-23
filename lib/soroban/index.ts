@@ -3,6 +3,7 @@ export * from "./dispute-split";
 export * from "./stello-pay-contract";
 export * from "./agreements-index";
 export * from "./emergency-pause";
+export * from "./milestones";
 /**
  * @fileoverview Minimal Soroban helpers for time-based escrow agreements.
  *

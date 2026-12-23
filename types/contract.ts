@@ -240,6 +240,12 @@ export const contractWizardSchema = contractDraftBaseSchema
   })
   .extend({
     totalAmount: moneyString("total amount"),
+    tokenContractId: z
+      .string()
+      .trim()
+      .regex(/^C[A-Z2-7]{55}$/i, "Enter a valid Stellar token contract address.")
+      .optional()
+      .or(z.literal("")),
     parties: z.array(contractPartySchema).min(2, "Add at least two parties.").max(10),
     milestones: z
       .array(contractMilestoneFormSchema)
