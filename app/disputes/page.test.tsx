@@ -191,8 +191,13 @@ describe("DisputesPage", () => {
     await waitFor(() => {
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/MultisigRequired/i);
+      expect(
+        screen.getByRole("button", {
+          name: /Propose for multisig approval/i,
+        }),
+      ).toBeInTheDocument();
       const link = screen.getByRole("link", { name: /Open Approvals queue/i });
-      expect(link).toHaveAttribute("href", "/approvals");
+      expect(link).toHaveAttribute("href", "/approvals?tab=on-chain");
     });
   });
 });

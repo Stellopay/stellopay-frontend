@@ -13,6 +13,19 @@ import {
   setApprovalThreshold,
   requestApprovalIfNeeded,
 } from "@/lib/approvals-store";
+import { WalletProvider } from "@/context/wallet-context";
+
+const multisigMocks = vi.hoisted(() => ({
+  approve: vi.fn(),
+  cancel: vi.fn(),
+  load: vi.fn(),
+}));
+
+vi.mock("@/lib/soroban/multisig", () => ({
+  approveMultisigOperation: multisigMocks.approve,
+  cancelMultisigOperation: multisigMocks.cancel,
+  loadMultisigState: multisigMocks.load,
+}));
 
 const payment = {
   id: "pay-page-1",
@@ -41,6 +54,45 @@ describe("approvals page", () => {
     ).toBeInTheDocument();
     const accessibilityResults = await axe(container);
     expect(accessibilityResults.violations).toHaveLength(0);
+  });
+
+  it("shows on-chain operations read-only to a non-signer", async () => {
+    multisigMocks.load.mockResolvedValue({
+      contractId: "C".padEnd(56, "A"),
+      signers: ["GSignerOne", "GSignerTwo"],
+      threshold: 2,
+      pendingSignerChange: null,
+      signerChangeDelay: 604800,
+      operations: [
+        {
+          id: "9",
+          kind: "LargePayment",
+          kindValues: [],
+          creator: "GSignerOne",
+          status: "Pending",
+          createdAt: 1_767_225_600,
+          expiresAt: null,
+          approvals: ["GSignerOne"],
+          threshold: 2,
+        },
+      ],
+    });
+
+    render(
+      <WalletProvider initialAddress="GNotASigner">
+        <ApprovalsPage />
+      </WalletProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "On-chain" }));
+
+    expect(await screen.findByText("Large payment")).toBeInTheDocument();
+    expect(
+      screen.getByText("This wallet is not in the signer set. Operations are read-only."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("1 / 2 approvals")).toBeInTheDocument();
   });
 
   it("filters requests, opens keyboard-accessible details, and updates after approval", async () => {

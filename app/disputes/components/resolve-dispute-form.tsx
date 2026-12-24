@@ -23,6 +23,8 @@ import {
   type SorobanClient,
   type SorobanNetworkId,
 } from "@/lib/soroban/client";
+import { proposeDisputeResolution } from "@/lib/soroban/multisig";
+import type { Network } from "@/types/wallet";
 
 export interface ResolveDisputeFormProps {
   agreement: Agreement;
@@ -57,6 +59,8 @@ export function ResolveDisputeForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [multisigRequired, setMultisigRequired] = useState(false);
+  const [proposalSubmitting, setProposalSubmitting] = useState(false);
+  const [proposalSubmitted, setProposalSubmitted] = useState(false);
 
   const parsedPayEmployee = useMemo(
     () => parseAmountToBigInt(payEmployeeInput, decimals),
@@ -137,6 +141,48 @@ export function ResolveDisputeForm({
       }
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handlePropose = async () => {
+    if (!connectedAddress) return;
+    const payrollContractId =
+      networkId === "stellar"
+        ? process.env.NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_MAINNET
+        : networkId === "futurenet"
+          ? process.env.NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_FUTURENET
+          : process.env.NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_TESTNET;
+    if (!payrollContractId) {
+      setSubmitError(
+        `Set NEXT_PUBLIC_STELLOPAY_CONTRACT_ID_${networkId.toUpperCase()} to propose this dispute resolution.`,
+      );
+      return;
+    }
+
+    setProposalSubmitting(true);
+    setSubmitError(null);
+    try {
+      const activeNetwork: Network = {
+        id: networkId,
+        name: networkId,
+      };
+      await proposeDisputeResolution(
+        activeNetwork,
+        connectedAddress,
+        payrollContractId,
+        agreement.id,
+        parsedPayEmployee.ok ? parsedPayEmployee.value : 0n,
+        parsedRefundEmployer.ok ? parsedRefundEmployer.value : 0n,
+      );
+      setProposalSubmitted(true);
+    } catch (caught) {
+      setSubmitError(
+        caught instanceof Error
+          ? caught.message
+          : "The multisig proposal could not be submitted.",
+      );
+    } finally {
+      setProposalSubmitting(false);
     }
   };
 
@@ -257,9 +303,27 @@ export function ResolveDisputeForm({
           </div>
           {multisigRequired && (
             <div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={
+                  proposalSubmitting ||
+                  proposalSubmitted ||
+                  !parsedPayEmployee.ok ||
+                  !parsedRefundEmployer.ok ||
+                  !splitValidation?.valid
+                }
+                onClick={() => void handlePropose()}
+              >
+                {proposalSubmitting
+                  ? "Submitting proposal…"
+                  : proposalSubmitted
+                    ? "Proposal submitted"
+                    : "Propose for multisig approval"}
+              </Button>
               <Link
-                href="/approvals"
-                className="font-medium underline underline-offset-2 hover:text-red-900 dark:hover:text-red-100"
+                href="/approvals?tab=on-chain"
+                className="ml-3 font-medium underline underline-offset-2 hover:text-red-900 dark:hover:text-red-100"
               >
                 Open Approvals queue
               </Link>

@@ -92,6 +92,8 @@ To enable on-chain reads and writes against `stello_pay_contract`, configure bot
 
 If either variable is missing or invalid for a network, `getSorobanConfig(network)` in `lib/soroban/config.ts` returns `null` and contract features are disabled on that network. The Content-Security-Policy `connect-src` directive in `lib/security-headers.ts` automatically permits **only** the origins of the configured `NEXT_PUBLIC_SOROBAN_RPC_URL_*` variables.
 
+The on-chain approvals tab additionally requires the corresponding `NEXT_PUBLIC_MULTISIG_CONTRACT_ID_*` contract ID. `NEXT_PUBLIC_MULTISIG_START_LEDGER_*` optionally sets the first ledger scanned for operation-proposal events and defaults to `1`; use an archival Soroban RPC endpoint when the configured node does not retain history from that ledger.
+
 Run the dev server
 Bash
 
