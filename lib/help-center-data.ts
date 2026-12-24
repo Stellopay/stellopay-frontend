@@ -46,7 +46,17 @@ export const HELP_TOPICS: HelpTopic[] = [
     subtitle:
       "Resolve payment failures, track transactions, and dispute unauthorized charges",
     link: "/help/support/transactionIssues",
-    keywords: ["payment", "failed", "error", "dispute", "refund", "chargeback"],
+    keywords: [
+      "payment",
+      "failed",
+      "error",
+      "dispute",
+      "refund",
+      "chargeback",
+      "fee",
+      "reserve",
+      "pending",
+    ],
     hasSubPage: false,
   },
   {
@@ -72,7 +82,18 @@ export const HELP_TOPICS: HelpTopic[] = [
     subtitle:
       "Learn how to send, receive, and manage payments securely and efficiently",
     link: "/help/support/paymentTransfers",
-    keywords: ["send", "receive", "transfer", "money", "withdraw", "deposit"],
+    keywords: [
+      "send",
+      "receive",
+      "transfer",
+      "money",
+      "withdraw",
+      "deposit",
+      "trustline",
+      "asset",
+      "limit",
+      "batch",
+    ],
     hasSubPage: false,
   },
   {
