@@ -9,6 +9,15 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useOptionalWallet } from "@/context/wallet-context";
+import {
+  approveMultisigOperation,
+  cancelMultisigOperation,
+  loadMultisigState,
+  type MultisigOperation,
+  type MultisigSignerState,
+} from "@/lib/soroban/multisig";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const STATUSES: ApprovalStatus[] = [
   "pending",
@@ -61,6 +70,297 @@ export function buildApprovalHistoryCsv(requests: ApprovalRequest[]): string {
     .join("\r\n");
 }
 
+function formatOperationKind(operation: MultisigOperation): string {
+  if (operation.kind === "DisputeResolution") {
+    return `Dispute resolution - Agreement #${String(operation.kindValues[1] ?? "")}`;
+  }
+  if (operation.kind === "LargePayment") return "Large payment";
+  if (operation.kind === "ContractUpgrade") return "Contract upgrade";
+  if (operation.kind === "SetThresholdOverride") {
+    return "Approval threshold change";
+  }
+  return operation.kind;
+}
+
+function signerLabel(address: string): string {
+  return `${address.slice(0, 2)}…${address.slice(-2)}`;
+}
+
+const APPROVALS_FALLBACK_NETWORK = { id: "stellar", name: "Stellar" };
+
+function OnchainApprovalsPanel() {
+  const wallet = useOptionalWallet();
+  const network = wallet?.network ?? APPROVALS_FALLBACK_NETWORK;
+  const address = wallet?.address ?? null;
+  const [state, setState] = useState<MultisigSignerState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyOperation, setBusyOperation] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const refresh = useCallback(() => setRefreshKey((key) => key + 1), []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    loadMultisigState(network)
+      .then((result) => {
+        if (active) setState(result);
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setState(null);
+          setError(
+            caught instanceof Error
+              ? caught.message
+              : "On-chain approvals could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [network, refreshKey]);
+
+  const isSigner = Boolean(address && state?.signers.includes(address));
+  const transact = async (
+    operationId: string,
+    action: "approve" | "cancel",
+  ) => {
+    if (!address || !isSigner) return;
+    setBusyOperation(operationId);
+    setError(null);
+    try {
+      if (action === "approve") {
+        await approveMultisigOperation(network, address, operationId);
+      } else {
+        await cancelMultisigOperation(network, address, operationId);
+      }
+      refresh();
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : `The operation could not be ${action === "approve" ? "approved" : "cancelled"}.`,
+      );
+    } finally {
+      setBusyOperation(null);
+    }
+  };
+
+  return (
+    <section
+      aria-label="On-chain multisig approvals"
+      className="space-y-6 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-zinc-950 md:p-6"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">On-chain operations</h2>
+          <p className="mt-1 text-sm text-zinc-500">
+            Multisig operations and approval counts read directly from Stellar.
+          </p>
+        </div>
+        <Button type="button" variant="outline" onClick={refresh} disabled={loading}>
+          Refresh on-chain state
+        </Button>
+      </div>
+
+      {error && (
+        <p
+          className="rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
+          role="alert"
+        >
+          {error}
+        </p>
+      )}
+      {loading ? (
+        <p role="status" className="py-8 text-center text-sm text-zinc-500">
+          Loading multisig operations…
+        </p>
+      ) : state ? (
+        <>
+          <section
+            aria-labelledby="multisig-signers-title"
+            className="rounded-xl border border-zinc-200 p-4 dark:border-white/10"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 id="multisig-signers-title" className="font-semibold">
+                Current signer set
+              </h3>
+              <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                Threshold: {state.threshold} of {state.signers.length}
+              </p>
+            </div>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {state.signers.map((signer) => (
+                <li
+                  key={signer}
+                  title={signer}
+                  aria-label={`Signer ${signer}`}
+                >
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-zinc-100 text-[10px] font-medium dark:bg-zinc-800">
+                    {signerLabel(signer)}
+                  </span>
+                  {signer === address && (
+                    <span className="sr-only"> (you)</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {state.pendingSignerChange && (
+              <div className="mt-4 border-t border-zinc-200 pt-3 text-sm dark:border-white/10">
+                <h4 className="font-medium">Pending signer-change proposal</h4>
+                <p className="mt-1 text-zinc-600 dark:text-zinc-400">
+                  {state.pendingSignerChange.threshold} of{" "}
+                  {state.pendingSignerChange.signers.length} signers.
+                  {state.pendingSignerChange.proposedAt !== null && (
+                    <>
+                      {" "}
+                      Proposed{" "}
+                      {new Date(
+                        state.pendingSignerChange.proposedAt * 1_000,
+                      ).toLocaleString()}.
+                    </>
+                  )}{" "}
+                  Activates{" "}
+                  {state.pendingSignerChange.activationTimestamp === null
+                    ? "at an unspecified time"
+                    : new Date(
+                        state.pendingSignerChange.activationTimestamp * 1_000,
+                      ).toLocaleString()}
+                </p>
+              </div>
+            )}
+          </section>
+
+          {!isSigner && (
+            <p className="text-sm text-zinc-500" role="status">
+              {address
+                ? "This wallet is not in the signer set. Operations are read-only."
+                : "Connect a signer wallet to approve operations. This view is read-only."}
+            </p>
+          )}
+          {state.operations.length === 0 ? (
+            <p role="status" className="py-8 text-center text-sm text-zinc-500">
+              No pending on-chain operations.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {state.operations.map((operation) => {
+                const hasApproved = Boolean(
+                  address && operation.approvals.includes(address),
+                );
+                const mayCancel = Boolean(
+                  isSigner && address === operation.creator,
+                );
+                return (
+                  <li
+                    key={operation.id}
+                    className="rounded-xl border border-zinc-200 p-4 dark:border-white/10"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div>
+                        <h3 className="font-semibold">
+                          {formatOperationKind(operation)}
+                        </h3>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          Operation #{operation.id} · Proposed by{" "}
+                          <span title={operation.creator}>
+                            {signerLabel(operation.creator)}
+                          </span>
+                        </p>
+                        {operation.createdAt !== null && (
+                          <time
+                            className="mt-1 block text-xs text-zinc-500"
+                            dateTime={new Date(
+                              operation.createdAt * 1_000,
+                            ).toISOString()}
+                          >
+                            Created{" "}
+                            {new Date(
+                              operation.createdAt * 1_000,
+                            ).toLocaleString()}
+                          </time>
+                        )}
+                        {operation.expiresAt !== null && (
+                          <p className="mt-1 text-xs text-zinc-500">
+                            Expires{" "}
+                            {new Date(
+                              operation.expiresAt * 1_000,
+                            ).toLocaleString()}
+                          </p>
+                        )}
+                      </div>
+                      <p className="font-medium tabular-nums">
+                        {operation.approvals.length} / {operation.threshold}{" "}
+                        approvals
+                      </p>
+                    </div>
+                    <ul
+                      aria-label={`Approvers for operation ${operation.id}`}
+                      className="mt-3 flex flex-wrap gap-2"
+                    >
+                      {operation.approvals.map((signer) => (
+                        <li
+                          key={signer}
+                          title={signer}
+                          aria-label={`Approved by ${signer}`}
+                        >
+                          <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-[10px] font-medium text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+                            {signerLabel(signer)}
+                          </span>
+                        </li>
+                      ))}
+                      {operation.approvals.length === 0 && (
+                        <li className="text-xs text-zinc-500">
+                          No approvals yet.
+                        </li>
+                      )}
+                    </ul>
+                    {isSigner && (
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          disabled={hasApproved || busyOperation === operation.id}
+                          onClick={() => void transact(operation.id, "approve")}
+                        >
+                          {busyOperation === operation.id
+                            ? "Submitting…"
+                            : hasApproved
+                              ? "Approved"
+                              : "Approve"}
+                        </Button>
+                        {mayCancel && (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={busyOperation === operation.id}
+                            onClick={() => void transact(operation.id, "cancel")}
+                          >
+                            Cancel operation
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {state.signerChangeDelay !== null && (
+            <p className="text-xs text-zinc-500">
+              Signer changes have a {state.signerChangeDelay} second delay.
+            </p>
+          )}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 export default function ApprovalsPage() {
   const [requests, setRequests] = useState<ApprovalRequest[]>([]);
   const [statusFilter, setStatusFilter] = useState<ApprovalStatus | "all">(
@@ -73,6 +373,7 @@ export default function ApprovalsPage() {
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [activeQueue, setActiveQueue] = useState("local");
 
   const refreshRequests = useCallback(() => {
     try {
@@ -110,6 +411,12 @@ export default function ApprovalsPage() {
   useEffect(() => {
     refreshRequests();
   }, [refreshRequests]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "on-chain") {
+      setActiveQueue("on-chain");
+    }
+  }, []);
 
   const filteredRequests = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -175,10 +482,20 @@ export default function ApprovalsPage() {
         </Button>
       </header>
 
-      <section
-        aria-label="Approval queue"
-        className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-zinc-950 md:p-6"
+      <Tabs
+        value={activeQueue}
+        onValueChange={setActiveQueue}
+        className="space-y-4"
       >
+        <TabsList aria-label="Approval queues">
+          <TabsTrigger value="local">Local requests</TabsTrigger>
+          <TabsTrigger value="on-chain">On-chain</TabsTrigger>
+        </TabsList>
+        <TabsContent value="local">
+          <section
+            aria-label="Approval queue"
+            className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-zinc-950 md:p-6"
+          >
         <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold">Approval queue</h2>
@@ -303,7 +620,12 @@ export default function ApprovalsPage() {
             </table>
           </div>
         )}
-      </section>
+          </section>
+        </TabsContent>
+        <TabsContent value="on-chain">
+          <OnchainApprovalsPanel />
+        </TabsContent>
+      </Tabs>
 
       <Dialog
         open={selected !== null}

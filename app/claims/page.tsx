@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { AlertCircle, ArrowUpRight, HandCoins, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,12 +12,14 @@ import { createAccountScope } from "@/lib/realtime-registry";
 import {
   getPayrollErrorMessage,
   loadClaims,
+  proposePayrollClaim,
   submitClaim,
   type ClaimAgreement,
   type ClaimHistoryEntry,
   type ClaimsData,
 } from "@/lib/soroban/claims";
 import { formatCountdown, formatTokenAmount } from "@/lib/soroban/claim-math";
+import { isMultisigApprovalRequired } from "@/lib/soroban/multisig";
 
 function ClaimCountdown({
   nextClaimAt,
@@ -225,6 +228,9 @@ export default function ClaimsPage() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [multisigRequired, setMultisigRequired] = useState(false);
+  const [multisigAgreement, setMultisigAgreement] =
+    useState<ClaimAgreement | null>(null);
   const [busyAgreement, setBusyAgreement] = useState<string | null>(null);
   const [claimingAll, setClaimingAll] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -276,6 +282,8 @@ export default function ClaimsPage() {
       if (!address) return;
       setBusyAgreement(agreement.id);
       setActionError(null);
+      setMultisigRequired(false);
+      setMultisigAgreement(null);
       try {
         const transactionHash = await submitClaim({
           address,
@@ -299,6 +307,9 @@ export default function ClaimsPage() {
       } catch (error) {
         const message = getPayrollErrorMessage(error);
         setActionError(message);
+        const requiresMultisig = isMultisigApprovalRequired(error);
+        setMultisigRequired(requiresMultisig);
+        setMultisigAgreement(requiresMultisig ? agreement : null);
         toast.error(message);
       } finally {
         setBusyAgreement(null);
@@ -306,6 +317,32 @@ export default function ClaimsPage() {
     },
     [address, network, refresh],
   );
+
+  const proposeClaim = async () => {
+    if (!address || !multisigAgreement || busyAgreement) return;
+    setBusyAgreement(multisigAgreement.id);
+    setActionError(null);
+    try {
+      const transactionHash = await proposePayrollClaim({
+        address,
+        network,
+        agreementId: multisigAgreement.id,
+      });
+      setActionError(
+        `Payroll claim proposal confirmed on Stellar (${transactionHash}).`,
+      );
+      setMultisigRequired(false);
+      setMultisigAgreement(null);
+      toast.success("Payroll claim proposal submitted.");
+      refresh();
+    } catch (error) {
+      const message = getPayrollErrorMessage(error);
+      setActionError(message);
+      toast.error(message);
+    } finally {
+      setBusyAgreement(null);
+    }
+  };
 
   const claimAll = async () => {
     if (claimableAgreements.length === 0 || claimingAll) return;
@@ -371,6 +408,28 @@ export default function ClaimsPage() {
               className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
             >
               {actionError}
+              {multisigRequired && (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  {multisigAgreement?.mode === "Payroll" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busyAgreement !== null}
+                      onClick={() => void proposeClaim()}
+                    >
+                      {busyAgreement === multisigAgreement.id
+                        ? "Submitting proposal…"
+                        : "Propose payroll claim"}
+                    </Button>
+                  )}
+                  <Link
+                    href="/approvals?tab=on-chain"
+                    className="font-medium underline underline-offset-2"
+                  >
+                    Open the on-chain approvals queue
+                  </Link>
+                </div>
+              )}
             </div>
           )}
           {claims && claims.oldestAvailableLedger > claims.historyStartLedger && (

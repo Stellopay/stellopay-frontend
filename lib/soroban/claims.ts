@@ -580,6 +580,56 @@ export async function submitClaim({
   throw new Error(PAYROLL_ERROR_MESSAGES[18]);
 }
 
+export async function proposePayrollClaim({
+  address,
+  network,
+  agreementId,
+}: {
+  address: string;
+  network: Network;
+  agreementId: string;
+}): Promise<string> {
+  const config = getSorobanConfig(network);
+  const server = createSorobanServer(config);
+  const [agreementResult, employeesResult] = await Promise.all([
+    simulateContractCall(
+      server,
+      address,
+      config.networkPassphrase,
+      config.contractId,
+      "get_agreement",
+      [scU128(agreementId)],
+    ),
+    simulateContractCall(
+      server,
+      address,
+      config.networkPassphrase,
+      config.contractId,
+      "get_agreement_employees",
+      [scU128(agreementId)],
+    ),
+  ]);
+  const agreement = unwrapOption(agreementResult);
+  if (agreement === null) throw new Error(PAYROLL_ERROR_MESSAGES[7]);
+  if (asEnum(getField(agreement, "mode"), "agreement mode") !== "Payroll") {
+    throw new Error("Multisig claim proposals are only supported for payroll agreements.");
+  }
+  const employees = Array.isArray(employeesResult)
+    ? employeesResult.map((employee) => asString(employee, "employee address"))
+    : [];
+  const employeeIndex = employees.indexOf(address);
+  if (employeeIndex < 0) throw new Error(PAYROLL_ERROR_MESSAGES[9]);
+
+  return simulateSignAndSend(
+    server,
+    address,
+    config.networkPassphrase,
+    config.contractId,
+    "claim_payroll_multisig",
+    [scAddress(address), scU128(agreementId), scU32(employeeIndex)],
+  );
+}
+
 export function getPayrollErrorMessage(error: unknown): string {
   const message =
     error instanceof Error ? error.message : "The claim could not be completed.";
