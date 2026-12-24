@@ -5,6 +5,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useState } from "react";
 import Link from "next/link";
 import SupportTabs from "@/components/common/support-tabs";
+import { MAX_BATCH_ROWS } from "@/lib/batch-payments";
+import {
+  DEFAULT_BASE_FEE_XLM,
+  DEFAULT_MIN_XLM_RESERVE,
+  STELLAR_BASE_RESERVE_XLM,
+  STELLAR_DECIMALS,
+} from "@/utils/amountUtils";
 
 export default function PaymentTransfers() {
   const [activeTab, setActiveTab] = useState("Client FAQ");
@@ -375,10 +382,43 @@ export default function PaymentTransfers() {
                     value="payment-methods"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Payment Methods content coming soon
-                      </p>
+                    <div className="h-full">
+                      <div className="space-y-6">
+                        <div>
+                          <p className="text-sm text-white">Payment Methods</p>
+                          <p className="text-white text-sm leading-relaxed">
+                            Stellopay sends payments over the Stellar network from your connected wallet. You can pay with XLM or with any Stellar asset your account holds, such as USDC.
+                          </p>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Supported assets:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li><strong>XLM</strong>: Stellar&rsquo;s native asset. Every account can hold and send it without extra setup.</li>
+                            <li><strong>Issued assets</strong> (for example USDC): need a trustline on both the sender&rsquo;s and the recipient&rsquo;s account.</li>
+                          </ul>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Trustlines:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>A trustline tells the network your account accepts a specific asset from a specific issuer.</li>
+                            <li>Adding a trustline locks {STELLAR_BASE_RESERVE_XLM} XLM of your balance as a reserve, on top of the {DEFAULT_MIN_XLM_RESERVE} XLM minimum balance.</li>
+                            <li>Payments of an asset fail if the recipient has no trustline for it, so check with the recipient before you send.</li>
+                          </ul>
+                        </div>
+
+                        <div className="flex items-start text-[#E5E5E5] bg-[#1A1A2E] p-4 rounded-md">
+                          <Wallet className="h-5 w-5 text-blue-400 mr-3 mt-0.5 flex-shrink-0" />
+                          <span className="text-sm">
+                            Network fees are always paid in XLM, so keep a small XLM balance even when you pay in another asset.
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </TabsContent>
 
@@ -386,10 +426,43 @@ export default function PaymentTransfers() {
                     value="transfer-limits"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Transfer Limits content coming soon
-                      </p>
+                    <div className="h-full">
+                      <div className="space-y-6">
+                        <div>
+                          <p className="text-sm text-white">Transfer Limits</p>
+                          <p className="text-white text-sm leading-relaxed">
+                            Stellopay doesn&rsquo;t set a daily cap on single payments. The amount you can send depends on your balance and a few network and file limits.
+                          </p>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Single payments:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>You can send up to your available balance: your total balance minus the reserves locked by your account and its trustlines.</li>
+                            <li>Amounts support up to {STELLAR_DECIMALS} decimal places, the smallest unit on Stellar (1 stroop).</li>
+                          </ul>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Batch payments:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>A batch payroll file can contain up to {MAX_BATCH_ROWS.toLocaleString("en-US")} rows.</li>
+                            <li>Each row becomes one payment operation and pays the network fee ({DEFAULT_BASE_FEE_XLM} XLM per operation).</li>
+                            <li>Rows with an invalid address or amount are flagged before anything is sent.</li>
+                          </ul>
+                        </div>
+
+                        <div className="flex items-start text-[#E5E5E5] bg-[#1A1A2E] p-4 rounded-md">
+                          <ArrowUpDown className="h-5 w-5 text-blue-400 mr-3 mt-0.5 flex-shrink-0" />
+                          <span className="text-sm">
+                            Make sure your balance covers the batch total plus fees before submitting. A batch that runs out of funds partway through fails.
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </TabsContent>
                 </div>

@@ -5,6 +5,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useState } from "react";
 import Link from "next/link";
 import SupportTabs from "@/components/common/support-tabs";
+import {
+  DEFAULT_BASE_FEE_STROOPS,
+  DEFAULT_BASE_FEE_XLM,
+  DEFAULT_MIN_XLM_RESERVE,
+  STELLAR_BASE_RESERVE_XLM,
+  STROOPS_PER_UNIT,
+} from "@/utils/amountUtils";
 
 export default function TransactionIssues() {
   const [activeTab, setActiveTab] = useState("Client FAQ");
@@ -350,10 +357,43 @@ export default function TransactionIssues() {
                     value="refund-policy"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Refund Policy content coming soon
-                      </p>
+                    <div className="h-full">
+                      <div className="space-y-6">
+                        <div>
+                          <p className="text-sm text-white">Refund Policy</p>
+                          <p className="text-white text-sm leading-relaxed">
+                            Payments on the Stellar network are final once they are confirmed in a ledger. There are no chargebacks, and nobody, including Stellopay, can reverse a confirmed payment.
+                          </p>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            How refunds work:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>A refund is a new payment sent from the recipient back to the original sender. It is not a reversal of the original transaction.</li>
+                            <li>Only the account that received the funds can send them back, so contact the recipient directly and share your wallet address with them.</li>
+                            <li>The refund is a normal transaction and pays the standard network fee (currently {DEFAULT_BASE_FEE_XLM} XLM per operation).</li>
+                          </ul>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Before you send:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>Double-check the recipient address, asset and amount. A payment sent to the wrong address cannot be recalled.</li>
+                            <li>If the recipient requires a memo (for example an exchange deposit), include it. A missing memo can delay or prevent the recipient from crediting your payment.</li>
+                          </ul>
+                        </div>
+
+                        <div className="flex items-start text-[#E5E5E5] bg-[#1A1A2E] p-4 rounded-md">
+                          <RefreshCw className="h-5 w-5 text-amber-400 mr-3 mt-0.5 flex-shrink-0" />
+                          <span className="text-sm">
+                            If a payment failed, no funds left your account apart from the network fee. Only confirmed payments need a refund from the recipient.
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </TabsContent>
 
@@ -361,10 +401,45 @@ export default function TransactionIssues() {
                     value="transaction-fees"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Transaction Fees content coming soon
-                      </p>
+                    <div className="h-full">
+                      <div className="space-y-6">
+                        <div>
+                          <p className="text-sm text-white">Transaction Fees</p>
+                          <p className="text-white text-sm leading-relaxed">
+                            Every Stellar transaction pays a small network fee to prevent spam. Fees go to the network, not to Stellopay.
+                          </p>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Network fees:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>The base fee is {DEFAULT_BASE_FEE_STROOPS.toString()} stroops ({DEFAULT_BASE_FEE_XLM} XLM) per operation. 1 XLM is {STROOPS_PER_UNIT.toLocaleString("en-US")} stroops.</li>
+                            <li>A transaction with several operations, such as a batch payment, pays the base fee once per operation.</li>
+                            <li>When the network is busy, fees may rise above the base fee so your transaction is included promptly.</li>
+                            <li>Fees are paid in XLM even when you send another asset such as USDC.</li>
+                          </ul>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Account reserves:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>Every Stellar account must hold a minimum balance of {DEFAULT_MIN_XLM_RESERVE} XLM to stay active.</li>
+                            <li>Each additional entry, such as a trustline for an asset, locks another {STELLAR_BASE_RESERVE_XLM} XLM.</li>
+                            <li>Reserved XLM is not spent. It becomes available again when you remove the entry.</li>
+                          </ul>
+                        </div>
+
+                        <div className="flex items-start text-[#E5E5E5] bg-[#1A1A2E] p-4 rounded-md">
+                          <AlertTriangle className="h-5 w-5 text-amber-400 mr-3 mt-0.5 flex-shrink-0" />
+                          <span className="text-sm">
+                            Keep enough XLM above your reserve to cover fees. Otherwise, payments fail with an insufficient balance error.
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </TabsContent>
 
@@ -372,10 +447,45 @@ export default function TransactionIssues() {
                     value="pending-transactions"
                     className="mt-0 h-full p-8"
                   >
-                    <div className="flex items-center justify-center h-full">
-                      <p className="text-white text-xl">
-                        Pending Transactions content coming soon
-                      </p>
+                    <div className="h-full">
+                      <div className="space-y-6">
+                        <div>
+                          <p className="text-sm text-white">Pending Transactions</p>
+                          <p className="text-white text-sm leading-relaxed">
+                            Stellar ledgers close every few seconds, so most payments go from Pending to Completed almost immediately.
+                          </p>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            Statuses in your transactions table:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li><strong>Pending</strong>: the transaction was submitted and is waiting for confirmation, or is being retried.</li>
+                            <li><strong>Completed</strong>: the transaction was confirmed in a ledger and is final.</li>
+                            <li><strong>Failed</strong>: the transaction was rejected or timed out. No funds moved, apart from any network fee that was charged.</li>
+                          </ul>
+                        </div>
+
+                        <div>
+                          <h3 className="text-lg font-semibold text-white mb-3">
+                            If a payment stays pending:
+                          </h3>
+                          <ul className="space-y-2 text-sm text-[#E5E5E5] list-disc pl-5">
+                            <li>Refresh the transactions page after a minute. Confirmation usually takes only a few seconds.</li>
+                            <li>Check that your wallet approved the transaction. An unsigned transaction is never submitted.</li>
+                            <li>Don&rsquo;t resend right away. Wait for the original to show Completed or Failed to avoid paying twice.</li>
+                            <li>If it times out and shows Failed, check your XLM balance covers the fee and reserve, then try again.</li>
+                          </ul>
+                        </div>
+
+                        <div className="flex items-start text-[#E5E5E5] bg-[#1A1A2E] p-4 rounded-md">
+                          <Clock className="h-5 w-5 text-blue-400 mr-3 mt-0.5 flex-shrink-0" />
+                          <span className="text-sm">
+                            A Completed payment is final. If it went to the wrong recipient, see Refund Policy.
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </TabsContent>
                 </div>
