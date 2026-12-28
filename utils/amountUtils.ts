@@ -23,6 +23,9 @@ export const DEFAULT_BASE_FEE_XLM = "0.00001";
 /** Default minimum XLM reserve required to keep a Stellar account active (1 XLM). */
 export const DEFAULT_MIN_XLM_RESERVE = "1";
 
+/** Stellar base reserve in XLM, locked for each additional account entry such as a trustline. */
+export const STELLAR_BASE_RESERVE_XLM = "0.5";
+
 export type AmountParseErrorCode =
   | "empty"
   | "invalid_format"
